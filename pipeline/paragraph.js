@@ -8,7 +8,8 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import robotsParser from 'robots-parser';
 
-export const USER_AGENT = 'world-news-map-study/0.1 (+https://github.com/; learning project, summaries only)';
+// 저장소 주소는 Actions에서 REPO_URL로 채운다(로컬은 비어 있음)
+export const USER_AGENT = `world-news-map-study/0.1 (+${process.env.REPO_URL || 'local run'}; learning project, summaries only)`;
 export const UA_TOKEN = 'world-news-map-study';
 export const TIMEOUT_MS = 8000;
 export const MAX_ARTICLES = 3;

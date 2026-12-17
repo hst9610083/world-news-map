@@ -7,7 +7,7 @@ import { loadCountries, checkCountries } from './countries.js';
 import { createGdeltClient } from './gdelt.js';
 import { buildUrl, pickArticles } from './news.js';
 import { requestDigest, validateDigest } from './digest.js';
-import { buildCountryEntry, mergeToday, parseCycleHours, readPrevious, writeToday } from './today.js';
+import { buildCountryEntry, fetchPrevious, mergeToday, parseCycleHours, readPrevious, writeToday } from './today.js';
 import { addFirstParagraphs, createPageFetcher } from './paragraph.js';
 
 export const OUTPUT_FILE = fileURLToPath(new URL('../public/data/today.json', import.meta.url));
@@ -105,7 +105,10 @@ async function main() {
   }
 
   const cycleHours = parseCycleHours(process.env.CYCLE_HOURS);
-  const previous = readPrevious(OUTPUT_FILE);
+  // 로컬(A)은 지난 실행의 파일을, Actions(B)는 PREVIOUS_URL(배포된 today.json)을 직전 데이터로 쓴다
+  const previousUrl = process.env.PREVIOUS_URL;
+  const previous = previousUrl ? await fetchPrevious(previousUrl) : readPrevious(OUTPUT_FILE);
+  if (previousUrl) console.log(`직전 데이터 내려받기: ${previous ? '성공' : '없음(첫 배포이거나 실패) → 새로 시작'}`);
   // NO_FIRST_PARAGRAPH=1이면 헤드라인만으로(Next Step 9 전 상태로) 돌린다
   const withParagraphs = process.env.NO_FIRST_PARAGRAPH !== '1';
   console.log(`나라 ${countries.length}개, 주기 ${cycleHours}시간, 직전 데이터 ${previous ? '있음' : '없음'}, 첫 문단 ${withParagraphs ? '가져옴' : '안 가져옴'}`);

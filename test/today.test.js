@@ -111,3 +111,16 @@ test('readPrevious·writeToday: 저장한 것을 다시 읽고, 없거나 깨진
   writeFileSync(file, '{깨진');
   assert.equal(readPrevious(file), null); // 깨짐
 });
+
+// ── B: 배포된 today.json 내려받기 ──
+import { fetchPrevious } from '../pipeline/today.js';
+
+test('fetchPrevious: 배포된 today.json을 직전 데이터로 쓰고, 실패하면 null(새로 시작)', async () => {
+  const good = { updated_at: '2026-12-17T00:00:00Z', countries: { JP: {} } };
+  const respond = (body, status = 200) => async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+  assert.deepEqual(await fetchPrevious('https://x/data/today.json', { fetch: respond(good) }), good);
+  assert.equal(await fetchPrevious('u', { fetch: respond('Not Found', 404) }), null); // 첫 배포
+  assert.equal(await fetchPrevious('u', { fetch: respond('<html>') }), null); // 깨진 JSON
+  assert.equal(await fetchPrevious('u', { fetch: respond({ hello: 1 }) }), null); // 모양이 다름
+  assert.equal(await fetchPrevious('u', { fetch: async () => { throw new TypeError('fetch failed'); } }), null);
+});

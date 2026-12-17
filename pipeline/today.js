@@ -94,6 +94,19 @@ export function readPrevious(file) {
   }
 }
 
+// B(GitHub Actions): 배포된 사이트의 today.json을 직전 데이터로 내려받는다.
+// 실패하면(첫 배포, 404, 네트워크, 깨진 JSON) 직전 데이터가 없는 것으로 보고 진행한다.
+export async function fetchPrevious(url, { fetch = globalThis.fetch, timeoutMs = 20000 } = {}) {
+  try {
+    const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data && typeof data.countries === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 // 임시 파일에 다 쓴 뒤 이름을 바꾼다. 쓰다가 멈춰도 반쯤 쓴 today.json이 남지 않는다.
 export function writeToday(file, today) {
   mkdirSync(dirname(file), { recursive: true });

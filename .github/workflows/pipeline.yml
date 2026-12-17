@@ -1,0 +1,83 @@
+# 약 12시간마다 뉴스를 모아 사이트를 다시 배포한다(B). 테스트는 test.yml이 맡는다(R20).
+# 순서: 배포된 today.json을 직전 데이터로 → pipeline → vite build → Pages 배포 (OV9)
+# 뉴스 데이터는 저장소에 커밋하지 않는다. 일요일 실행 때만 .github/last-run.txt를 커밋해
+# 60일 동안 활동이 없으면 예약 실행이 꺼지는 것을 막는다(R2).
+name: pipeline
+
+on:
+  schedule:
+    - cron: '17 */12 * * *' # UTC 00:17, 12:17 (정각은 붐벼서 늦어지기 쉬움). 6시간 주기면 '17 */6 * * *' + vars.CYCLE_HOURS=6
+  workflow_dispatch:
+
+permissions:
+  contents: write # 주 1회 last-run.txt 커밋
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages # Pages 공식 템플릿과 같은 그룹: 배포가 겹치지 않게
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+
+      - name: Pages 주소 알아내기
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: 뉴스 모으기 (GDELT → 첫 문단 → Claude → today.json)
+        id: pipeline
+        continue-on-error: true # 모든 나라가 실패해도 직전 데이터로 배포는 한다(만료 처리가 계속 돌게)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CYCLE_HOURS: ${{ vars.CYCLE_HOURS || '12' }}
+          PREVIOUS_URL: ${{ steps.pages.outputs.base_url }}/data/today.json
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: npm run pipeline
+
+      - name: today.json이 있는지 확인
+        run: test -s public/data/today.json || { echo "today.json이 만들어지지 않았어요"; exit 1; }
+
+      - name: 사이트 빌드
+        env:
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}/ # 예: /world-news-map/ (OV4)
+        run: npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: 저장소 활동 유지 (일요일 첫 실행만)
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%u)" = 7 ] && [ "$(date -u +%H)" -lt 12 ]; then
+            date -u +%Y-%m-%dT%H:%M:%SZ > .github/last-run.txt
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add .github/last-run.txt
+            git commit -m 'chore: 주간 실행 기록 [skip ci]' && git push || echo '바뀐 것 없음'
+          fi
+
+      - name: 뉴스 모으기가 실패했으면 경고 남기기 (배포는 막지 않음)
+        if: steps.pipeline.outcome == 'failure'
+        run: |
+          echo "::warning::모든 나라가 실패했어요. 직전 데이터로 배포는 진행해요. 위 '뉴스 모으기' 로그를 보세요."
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
