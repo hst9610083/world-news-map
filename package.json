@@ -16,5 +16,8 @@
   "description": "오늘의 세계 지도: 20개국 뉴스 키워드와 3줄 요약",
   "engines": {
     "node": ">=20.6"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0"
   }
 }
