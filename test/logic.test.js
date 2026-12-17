@@ -1,0 +1,166 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseHash, isStale, isExpired, isOutdated, countryState, freshCount, labelOrder, formatTime,
+} from '../src/logic.js';
+import { createSelection } from '../src/history.js';
+
+const CODES = ['JP', 'US', 'BR'];
+const COUNTRIES = [
+  { code: 'JP', priority: 2 },
+  { code: 'US', priority: 1 },
+  { code: 'BR', priority: 2 },
+];
+const RUN = '2026-12-17T12:00:00Z';
+const at = (iso) => new Date(iso);
+const hoursAfter = (h) => new Date(Date.parse(RUN) + h * 3600 * 1000);
+const today = {
+  updated_at: RUN,
+  cycle_hours: 12,
+  countries: {
+    JP: { updated_at: RUN },                    // 최신
+    US: { updated_at: '2026-12-17T00:00:00Z' }, // 이전 수집분
+    // BR 없음 → 준비 중
+  },
+};
+
+test('parseHash: 목록에 있는 코드만 열고, 소문자도 받는다', () => {
+  assert.equal(parseHash('#JP', CODES), 'JP');
+  assert.equal(parseHash('#jp', CODES), 'JP');
+  assert.equal(parseHash('#XX', CODES), null);
+  assert.equal(parseHash('#', CODES), null);
+  assert.equal(parseHash('', CODES), null);
+  assert.equal(parseHash(undefined, CODES), null);
+});
+
+test('isStale: 나라 시각이 전체보다 이전일 때만 이전 수집분', () => {
+  assert.equal(isStale(today.countries.JP, today), false); // 같은 시각은 최신
+  assert.equal(isStale(today.countries.US, today), true);
+  assert.equal(isStale(undefined, today), false);
+});
+
+test('isExpired: 지금 - 나라 시각이 주기×3을 넘으면 만료 (R19)', () => {
+  const jp = today.countries.JP;
+  assert.equal(isExpired(jp, today, hoursAfter(36)), false); // 딱 3배는 유지
+  assert.equal(isExpired(jp, today, hoursAfter(36.01)), true);
+  assert.equal(isExpired(jp, { ...today, cycle_hours: 6 }, hoursAfter(19)), true);
+  assert.equal(isExpired({ updated_at: '이상함' }, today, hoursAfter(0)), true);
+});
+
+test('isOutdated: 지금 - 전체 시각이 주기×2를 넘으면 배너', () => {
+  assert.equal(isOutdated(today, hoursAfter(24)), false);
+  assert.equal(isOutdated(today, hoursAfter(25)), true);
+  assert.equal(isOutdated({ ...today, cycle_hours: undefined }, hoursAfter(25)), true); // 기본 12시간
+});
+
+test('countryState·freshCount: 최신/이전 수집분/준비 중', () => {
+  const now = hoursAfter(1);
+  assert.equal(countryState('JP', today, now), 'fresh');
+  assert.equal(countryState('US', today, now), 'stale');
+  assert.equal(countryState('BR', today, now), 'pending');
+  assert.equal(freshCount(COUNTRIES, today, now), 1);
+  // 크론이 멈춰 모두 만료되면 0개 최신, 모두 준비 중
+  assert.equal(countryState('JP', today, hoursAfter(40)), 'pending');
+  assert.equal(freshCount(COUNTRIES, today, hoursAfter(40)), 0);
+});
+
+test('labelOrder: 선택 > 최신 > priority > 코드 순, 항상 같은 결과', () => {
+  const now = hoursAfter(1);
+  assert.deepEqual(labelOrder(COUNTRIES, today, null, now), ['JP', 'US', 'BR']);
+  assert.deepEqual(labelOrder(COUNTRIES, today, 'BR', now), ['BR', 'JP', 'US']);
+  // priority가 같으면 코드 순 (BR, JP 모두 2)
+  const allPending = { updated_at: RUN, countries: {} };
+  assert.deepEqual(labelOrder(COUNTRIES, allPending, null, now), ['US', 'BR', 'JP']);
+});
+
+test('formatTime: KST로 쓰고, 상대 시각 경계를 지킨다', () => {
+  // UTC 15:00 → 다음날 00:00 KST
+  assert.equal(formatTime('2026-12-16T15:00:00Z', at('2026-12-16T15:00:30Z')), '12월 17일 00:00 KST · 방금');
+  const base = '2026-12-16T06:00:00Z'; // 12월 16일 15:00 KST
+  const after = (m) => new Date(Date.parse(base) + m * 60000);
+  assert.equal(formatTime(base, after(59)), '12월 16일 15:00 KST · 59분 전');
+  assert.equal(formatTime(base, after(60)), '12월 16일 15:00 KST · 1시간 전');
+  assert.equal(formatTime(base, after(23 * 60 + 59)), '12월 16일 15:00 KST · 23시간 전');
+  assert.equal(formatTime(base, after(25 * 60)), '12월 16일 15:00 KST · 1일 전');
+  assert.equal(formatTime('이상함', after(0)), '');
+});
+
+// ── 기록(뒤로 가기) 규칙: 가짜 브라우저 기록 ──
+function fakeBrowser(startHash = '') {
+  const entries = [{ url: `/world/${startHash}` }];
+  let index = 0;
+  const location = {
+    pathname: '/world/', search: '',
+    get hash() { const u = entries[index].url; const i = u.indexOf('#'); return i < 0 ? '' : u.slice(i); },
+  };
+  const resolve = (url) => (url.startsWith('#') ? `/world/${url}` : url);
+  const history = {
+    pushState(_s, _t, url) { entries.splice(index + 1); entries.push({ url: resolve(url) }); index++; },
+    replaceState(_s, _t, url) { entries[index] = { url: resolve(url) }; },
+    back() { if (index > 0) index--; else history.leftSite = true; },
+    forward() { if (index < entries.length - 1) index++; },
+    leftSite: false,
+  };
+  return { history, location, entries, get index() { return index; } };
+}
+
+function setup(startHash) {
+  const b = fakeBrowser(startHash);
+  const seen = [];
+  const sel = createSelection({ codes: CODES, history: b.history, location: b.location, onChange: (c) => seen.push(c) });
+  sel.start();
+  return { b, sel, seen };
+}
+
+test('기록: 열기는 push, 나라→나라는 replace라서 뒤로 가기 한 번에 닫힌다', () => {
+  const { b, sel } = setup('');
+  sel.select('JP');
+  sel.select('US');
+  assert.equal(b.location.hash, '#US');
+  assert.equal(b.entries.length, 2); // 나라를 바꿔도 기록이 늘지 않는다
+  b.history.back();
+  sel.onPopState();
+  assert.equal(sel.current, null);
+  assert.equal(b.location.hash, '');
+});
+
+test('기록: 화면에서 닫으면 back()으로 열기 기록을 되돌린다', () => {
+  const { b, sel, seen } = setup('');
+  sel.select('JP');
+  sel.select(null); // ✕·Esc·바다
+  assert.equal(sel.current, null);
+  assert.equal(b.index, 0);
+  sel.onPopState(); // 브라우저가 뒤늦게 보내는 popstate — 아무 일 없어야 한다
+  assert.deepEqual(seen, [null, 'JP', null]);
+});
+
+test('기록: #JP 공유 링크로 열어도 뒤로 가기 한 번에 닫히고 사이트를 떠나지 않는다', () => {
+  const { b, sel } = setup('#JP');
+  assert.equal(sel.current, 'JP');
+  assert.deepEqual(b.entries.map((e) => e.url), ['/world/', '/world/#JP']);
+  b.history.back();
+  sel.onPopState();
+  assert.equal(sel.current, null);
+  assert.equal(b.history.leftSite, false);
+});
+
+test('기록: 같은 코드는 아무것도 안 하고, 없는 코드는 닫힘으로 친다', () => {
+  const { b, sel, seen } = setup('#XX');
+  assert.equal(b.location.hash, ''); // 없는 코드는 주소에서 지운다
+  sel.select('JP');
+  sel.select('JP');
+  assert.deepEqual(seen, [null, 'JP']);
+  assert.equal(b.entries.length, 2);
+  sel.select('ZZ');
+  assert.equal(sel.current, null);
+});
+
+test('기록: 앞으로 가기로 다시 열면, 닫을 때 다시 뒤로 간다', () => {
+  const { b, sel } = setup('');
+  sel.select('JP');
+  b.history.back(); sel.onPopState();
+  b.history.forward(); sel.onPopState();
+  assert.equal(sel.current, 'JP');
+  sel.select(null);
+  assert.equal(b.index, 0);
+});

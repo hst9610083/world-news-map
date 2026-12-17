@@ -1,14 +1,134 @@
-// 뼈대 확인용 화면. 다음 단계(Next Step 5~7)에서 지도·패널로 바뀐다.
+// 선택 상태의 유일한 주인(R14). select(code|null) 하나가 #주소·목록·패널을 함께 바꾼다.
+// 지도(map.js, Next Step 6)와 패널(panel.js, Next Step 7)이 오기 전까지는 임시 목록·패널로 그린다.
+// AI가 만든 글과 기사 제목은 모두 textContent로 넣는다(innerHTML 안 씀).
 import './style.css';
 import countries from '../pipeline/countries.json';
+import { countryState, freshCount, formatTime, isOutdated } from './logic.js';
+import { createSelection } from './history.js';
+
+const DATA_URL = `${import.meta.env.BASE_URL}data/today.json`; // Pages 하위 경로에서도 맞게(OV4)
+const byCode = Object.fromEntries(countries.map((c) => [c.code, c]));
+const openedAt = new Date(); // 상대 시각은 페이지를 연 시점 기준(D11)
+
+let today = null;
+let lastTrigger = null; // 닫은 뒤 포커스를 돌려줄 버튼
+
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
 
 const app = document.querySelector('#app');
-const title = document.createElement('h1');
-title.textContent = '오늘의 세계 지도';
-const list = document.createElement('ul');
-for (const c of countries) {
-  const li = document.createElement('li');
-  li.textContent = `${c.name} (${c.code})`; // AI·외부 글은 항상 textContent로 넣는다
-  list.append(li);
+const header = el('header', { className: 'header' });
+const banner = el('div', { className: 'banner', role: 'status' });
+banner.setAttribute('aria-live', 'polite'); // aria-live는 불러오기 실패·오래된 정보 배너에만(R21)
+const list = el('ul', { className: 'country-list' });
+const panel = el('section', { className: 'panel', role: 'region' });
+panel.setAttribute('aria-label', '나라 요약');
+app.append(header, banner, el('main', { className: 'layout' }, list, panel));
+
+const selection = createSelection({
+  codes: countries.map((c) => c.code),
+  history: window.history,
+  location: window.location,
+  onChange: render,
+});
+
+function renderHeader() {
+  header.replaceChildren(el('h1', { textContent: '오늘의 세계 지도' }));
+  if (today) {
+    header.append(el('p', { className: 'muted', textContent: `${countries.length}개국 중 ${freshCount(countries, today, openedAt)}개 최신` }));
+  }
 }
-app.append(title, list);
+
+function renderBanner(error) {
+  banner.replaceChildren();
+  if (error) {
+    const retry = el('button', { type: 'button', textContent: '다시 시도' });
+    retry.addEventListener('click', load);
+    banner.append('오늘의 뉴스를 불러오지 못했어요 · ', retry);
+  } else if (today && isOutdated(today, openedAt)) {
+    banner.append('오래된 정보예요. 최근 수집이 늦어지고 있어요.');
+  }
+}
+
+function renderList(code) {
+  list.replaceChildren(...countries.map((c) => {
+    const state = today ? countryState(c.code, today, openedAt) : 'pending';
+    const keyword = state === 'pending' ? '준비 중' : today.countries[c.code].keyword;
+    const btn = el('button', { type: 'button', className: `country ${state}`, textContent: `${c.name} · ${keyword}` });
+    btn.dataset.code = c.code;
+    btn.setAttribute('aria-pressed', String(c.code === code));
+    // 이미 열린 나라를 다시 누르면 닫는다(R22)
+    btn.addEventListener('click', () => {
+      lastTrigger = c.code;
+      selection.select(c.code === selection.current ? null : c.code);
+    });
+    return el('li', {}, btn);
+  }));
+}
+
+function renderPanel(code) {
+  if (!code) {
+    panel.replaceChildren(el('p', { textContent: '나라를 눌러 오늘의 요약을 보세요' }));
+    return;
+  }
+  const c = byCode[code];
+  const close = el('button', { type: 'button', className: 'close', textContent: '✕' });
+  close.setAttribute('aria-label', '닫기');
+  close.addEventListener('click', () => selection.select(null));
+  const title = el('h2', { tabIndex: -1, textContent: c.name });
+
+  const state = today ? countryState(code, today, openedAt) : 'pending';
+  const body = [];
+  if (state === 'pending') {
+    body.push(el('p', { textContent: '이 나라는 아직 준비 중이에요' }));
+  } else {
+    const entry = today.countries[code];
+    const when = formatTime(entry.updated_at, openedAt) + (state === 'stale' ? ' · 이전 수집분' : '');
+    body.push(
+      el('p', { className: 'muted', textContent: when }),
+      el('p', { className: 'keyword', textContent: entry.keyword }),
+      el('ol', {}, ...entry.summary.map((line) => el('li', { textContent: `${line.text} [${line.refs.join(', ')}]` }))),
+      el('ul', { className: 'headlines' }, ...entry.headlines.map((h) => {
+        const link = el('a', { href: h.url, target: '_blank', rel: 'noopener noreferrer', textContent: '원문 보기 ↗' });
+        return el('li', {}, `${h.n}. ${h.title} (${h.source}) `, link);
+      })),
+    );
+  }
+  body.push(el('p', { className: 'muted', textContent: 'AI 요약이에요. 사실 확인은 원문으로 해 주세요.' }));
+  panel.replaceChildren(el('div', { className: 'panel-head' }, title, close), ...body);
+  title.focus(); // 열리면 포커스를 패널 제목으로(D15)
+}
+
+function render(code) {
+  renderHeader();
+  renderList(code);
+  renderPanel(code);
+  if (!code && lastTrigger) {
+    list.querySelector(`[data-code="${lastTrigger}"]`)?.focus(); // 닫으면 누른 버튼으로(D7)
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && selection.current) selection.select(null);
+});
+window.addEventListener('popstate', () => selection.onPopState());
+
+async function load() {
+  panel.replaceChildren(el('p', { textContent: '오늘의 세계를 불러오는 중…' }));
+  try {
+    const res = await fetch(DATA_URL, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    today = await res.json();
+    renderBanner(null);
+  } catch {
+    today = null;
+    renderBanner(true);
+  }
+  render(selection.current);
+}
+
+selection.start(); // #JP로 열렸으면 여기서 그 나라가 선택된다
+load();

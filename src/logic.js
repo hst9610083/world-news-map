@@ -1,0 +1,73 @@
+// 화면에서 쓰는 계산. DOM을 건드리지 않아서 node:test로 시험한다(R15).
+// 시각은 모두 ISO 문자열(UTC). now는 Date — 테스트에서 고정 시각을 넣을 수 있게 인자로 받는다.
+
+const HOUR_MS = 3600 * 1000;
+export const DEFAULT_CYCLE_HOURS = 12;
+const cycleOf = (today) =>
+  Number.isInteger(today?.cycle_hours) && today.cycle_hours > 0 ? today.cycle_hours : DEFAULT_CYCLE_HOURS;
+
+// '#JP' → 'JP'. 소문자도 받는다('#jp' → 'JP'). 목록에 없거나 비면 null(선택 전 화면).
+export function parseHash(hash, codes) {
+  const code = String(hash ?? '').replace(/^#/, '').trim().toUpperCase();
+  return codes.includes(code) ? code : null;
+}
+
+// 나라 데이터가 '이전 수집분'인지: 나라 시각 < 전체 시각 (OV2: 이번에 성공한 나라는 둘이 같다)
+export function isStale(entry, today) {
+  if (!entry?.updated_at || !today?.updated_at) return false;
+  return Date.parse(entry.updated_at) < Date.parse(today.updated_at);
+}
+
+// 나라 데이터가 화면에서도 만료됐는지: 지금 - 나라 시각 > 주기×3 (R19, 파이프라인과 같은 기준)
+export function isExpired(entry, today, now) {
+  const t = Date.parse(entry?.updated_at);
+  if (Number.isNaN(t)) return true;
+  return now.getTime() - t > cycleOf(today) * 3 * HOUR_MS;
+}
+
+// 상단 "오래된 정보" 배너: 지금 - 전체 시각 > 주기×2
+export function isOutdated(today, now) {
+  const t = Date.parse(today?.updated_at);
+  if (Number.isNaN(t)) return false;
+  return now.getTime() - t > cycleOf(today) * 2 * HOUR_MS;
+}
+
+// 나라 하나의 상태: 'fresh'(최신) | 'stale'(이전 수집분) | 'pending'(준비 중: 없음 또는 만료)
+export function countryState(code, today, now) {
+  const entry = today?.countries?.[code];
+  if (!entry || isExpired(entry, today, now)) return 'pending';
+  return isStale(entry, today) ? 'stale' : 'fresh';
+}
+
+// 헤더 "20개국 중 N개 최신"의 N
+export function freshCount(countries, today, now) {
+  return countries.filter((c) => countryState(c.code, today, now) === 'fresh').length;
+}
+
+// 겹칠 때 남길 순서(D17): 선택된 나라 > 최신 나라 > priority 작은 순 > 코드 순(항상 같은 결과)
+export function labelOrder(countries, today, selected, now) {
+  const rank = (c) => (c.code === selected ? 0 : countryState(c.code, today, now) === 'fresh' ? 1 : 2);
+  return [...countries]
+    .sort((a, b) => rank(a) - rank(b) || a.priority - b.priority || a.code.localeCompare(b.code))
+    .map((c) => c.code);
+}
+
+// "12월 16일 15:00 KST · 3시간 전" (D11). 사용자의 시간대와 상관없이 항상 한국 시각으로 쓴다.
+const kst = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+export function formatTime(iso, now) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '';
+  const p = Object.fromEntries(kst.formatToParts(new Date(t)).map(({ type, value }) => [type, value]));
+  const absolute = `${p.month}월 ${p.day}일 ${p.hour}:${p.minute} KST`;
+
+  const minutes = Math.floor((now.getTime() - t) / 60000);
+  let relative;
+  if (minutes < 1) relative = '방금';
+  else if (minutes < 60) relative = `${minutes}분 전`;
+  else if (minutes < 24 * 60) relative = `${Math.floor(minutes / 60)}시간 전`;
+  else relative = `${Math.floor(minutes / (24 * 60))}일 전`;
+  return `${absolute} · ${relative}`;
+}

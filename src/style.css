@@ -1,5 +1,17 @@
+/* 임시 스타일. Next Step 7에서 D13 규칙으로 바꾼다. */
 :root {
   color-scheme: light;
   font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
 }
 body { margin: 0; padding: 24px; }
+.muted { color: #555; font-size: 13px; }
+.banner:not(:empty) { background: #fff4d6; padding: 8px 16px; margin-bottom: 16px; }
+.layout { display: grid; grid-template-columns: 1fr 360px; gap: 24px; }
+.country-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; align-content: start; justify-items: start; }
+.country { font: inherit; padding: 8px 12px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+.country.stale { opacity: 0.6; }
+.country.pending { border-style: dashed; color: #666; }
+.country[aria-pressed="true"] { background: #1d3557; color: #fff; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; }
+.close { font: inherit; background: none; border: 0; cursor: pointer; padding: 8px; }
+.keyword { font-size: 20px; font-weight: 700; }
