@@ -1,0 +1,5 @@
+[
+  { "code": "JP", "fips": "JA", "mapId": "392", "name": "일본", "label": [138, 36.5], "priority": 1 },
+  { "code": "US", "fips": "US", "mapId": "840", "name": "미국", "label": [-98, 39], "priority": 2 },
+  { "code": "BR", "fips": "BR", "mapId": "076", "name": "브라질", "label": [-52, -10], "priority": 3 }
+]
