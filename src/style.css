@@ -1,73 +1,138 @@
-/* 임시 스타일. 글꼴·색·간격은 Next Step 7에서 D13 규칙으로 다듬는다. 지도 부분은 여기서 정한다. */
+/* D13 시각 규칙: 글꼴 Pretendard 하나, 색 변수 5개, 8px 간격, 패널 360px, 밝은 화면 고정 */
 :root {
   color-scheme: light;
-  font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
-  --sea: #eef3f7;
-  --land-other: #d9dde1;
-  --land-covered: #b9c6d2;
+  --sea: #eaf1f6;
+  --land-other: #d8dde2;
+  --land-covered: #aebfce;
   --selected: #1d3557;
   --accent: #c8553d;
+  --text: #16191d;
+  --muted: #5a6470; /* 흰 바탕에서 대비 5.9:1 */
+  --line: #dde2e7;
+  font-family: "Pretendard Variable", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  color: var(--text);
+  background: #fff;
 }
-body { margin: 0; padding: 24px; }
-.muted { color: #555; font-size: 13px; }
-.banner:not(:empty) { background: #fff4d6; padding: 8px 16px; margin-bottom: 16px; }
-.layout { display: grid; grid-template-columns: 1fr 360px; gap: 24px; align-items: start; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.header { display: flex; align-items: baseline; gap: 16px; padding: 16px 24px 8px; }
+.header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+.fresh { margin: 0; font-size: 13px; color: var(--muted); }
+.banner:empty { display: none; }
+.banner { margin: 0 24px 8px; padding: 8px 16px; border-radius: 8px; background: #fff4d6; font-size: 13px; }
+.banner.error { background: #fde8e4; }
+.link-button { background: none; border: 0; padding: 0; color: var(--selected); text-decoration: underline; cursor: pointer; }
+
+.layout { display: grid; grid-template-columns: 1fr 360px; gap: 24px; padding: 8px 24px 24px; align-items: start; }
 
 /* ── 지도 ── */
-.map { position: relative; height: min(70vh, 640px); overflow: hidden; background: var(--sea); border-radius: 8px; }
-.map:focus-visible { outline: 2px solid var(--selected); outline-offset: 2px; }
+.map { position: relative; height: calc(100vh - 96px); min-height: 400px; overflow: hidden; background: var(--sea); border-radius: 8px; }
+.map:focus-visible { outline-offset: -2px; }
 .map-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.map-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #555; }
+.map-loading { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); }
 .sea { fill: var(--sea); cursor: grab; }
 .land { fill: var(--land-other); stroke: #fff; stroke-width: 0.5; }
 .land.covered { fill: var(--land-covered); cursor: pointer; }
 .land.selected { fill: var(--selected); }
-.map.no-data .land, .map.no-data .land.covered { fill: #c4c4c4; } /* D5: 못 불러오면 회색 */
+.map.no-data .land, .map.no-data .land.covered { fill: #c9cdd1; } /* D5: 못 불러오면 회색 */
 
 .labels { position: absolute; inset: 0; pointer-events: none; }
 .label {
   position: absolute; left: 0; top: 0;
   pointer-events: auto; white-space: nowrap; cursor: pointer;
-  display: inline-flex; flex-direction: column; align-items: center; gap: 0;
+  display: inline-flex; flex-direction: column; align-items: center;
   padding: 2px 8px; min-height: 24px;
-  font: inherit; background: rgba(255, 255, 255, 0.92); color: #111;
-  border: 1px solid #c9ced3; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.94); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px;
 }
 .label .kw { font-size: 14px; font-weight: 600; line-height: 1.3; }
-.label .nm { font-size: 12px; color: #555; line-height: 1.2; }
-.label.stale { opacity: 0.6; }                /* D9 이전 수집분 */
-.label.pending { border-style: dashed; color: #555; }
-.label[aria-pressed="true"] { background: var(--selected); border-color: var(--selected); color: #fff; }
+.label .nm { font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.2; }
+.label.stale { opacity: 0.6; }                 /* D9 이전 수집분 */
+.label.pending { border-style: dashed; color: var(--muted); }
+.label[aria-pressed="true"] { background: var(--selected); border-color: var(--selected); color: #fff; opacity: 1; }
 .label[aria-pressed="true"] .nm { color: #dfe6ee; }
-.label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* R17: 겹쳐서 숨은 라벨도 Tab으로 갈 수 있고, 포커스를 받으면 나타난다 */
-.label.overlap { opacity: 0; pointer-events: none; }
-.label.overlap:focus-visible { opacity: 1; z-index: 2; }
+.label.overlap { opacity: 0; pointer-events: none; } /* R17: 숨어도 Tab으로 갈 수 있고 */
+.label.overlap:focus-visible { opacity: 1; z-index: 2; } /* 포커스를 받으면 나타난다 */
 
 .map-tooltip {
   position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3;
-  background: #111; color: #fff; font-size: 13px; padding: 4px 8px; border-radius: 4px; white-space: nowrap;
+  background: var(--text); color: #fff; font-size: 13px; padding: 4px 8px; border-radius: 4px; white-space: nowrap;
 }
-.map-controls { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; }
+.map-controls { position: absolute; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
 .map-controls button {
-  font: inherit; min-width: 44px; min-height: 44px; background: #fff;
-  border: 1px solid #c9ced3; border-radius: 6px; cursor: pointer;
+  min-width: 44px; min-height: 44px; padding: 0 8px; background: #fff;
+  border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: 16px;
 }
-.map-controls button:last-child { font-size: 12px; }
+.map-controls button:last-child { font-size: 13px; }
 
-/* ── 임시 패널 ── */
-.country-list { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; justify-items: start; }
-.country { font: inherit; padding: 8px 12px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
-.country.stale { opacity: 0.6; }
-.country.pending { border-style: dashed; color: #666; }
-.panel-head { display: flex; justify-content: space-between; align-items: center; }
-.close { font: inherit; background: none; border: 0; cursor: pointer; padding: 8px; }
-.keyword { font-size: 20px; font-weight: 700; }
+/* ── 패널(D12: 상자 없이 글자 크기와 여백으로 묶는다) ── */
+.panel { max-height: calc(100vh - 96px); overflow-y: auto; padding: 0 8px 24px 0; }
+.intro { margin: 8px 0 16px; font-size: 16px; }
+.country-items { list-style: none; margin: 0; padding: 0; }
+.country-item {
+  display: flex; justify-content: space-between; gap: 16px; width: 100%;
+  min-height: 44px; padding: 8px 0; background: none; border: 0; border-bottom: 1px solid var(--line);
+  text-align: left; cursor: pointer;
+}
+.country-item:hover .ci-name { text-decoration: underline; }
+.ci-name { font-size: 16px; }
+.ci-kw { font-size: 16px; font-weight: 600; }
+.country-item.stale .ci-kw { color: var(--muted); }
+.country-item.pending .ci-kw { font-weight: 400; color: var(--muted); }
 
-/* D14: 768px 미만은 지도 위 50vh, 라벨은 키워드만, 패널은 아래 */
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.p-name { margin: 8px 0 0; font-size: 20px; font-weight: 700; }
+.p-name:focus { outline: none; }
+.p-name:focus-visible { outline: 2px solid var(--accent); }
+.close { min-width: 44px; min-height: 44px; background: none; border: 0; cursor: pointer; font-size: 18px; color: var(--muted); }
+.p-time { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+.badge { display: inline-block; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); }
+.p-keyword { margin: 0 0 8px; font-size: 16px; font-weight: 700; color: var(--accent); }
+.summary { margin: 0 0 24px; padding-left: 20px; font-size: 16px; line-height: 1.6; }
+.summary li { margin-bottom: 8px; }
+.ref {
+  display: inline-grid; place-items: center; min-width: 24px; min-height: 24px; margin-left: 2px; padding: 0 4px;
+  font-size: 12px; font-weight: 600; vertical-align: 2px;
+  background: #fff; color: var(--selected); border: 1px solid var(--line); border-radius: 12px; cursor: pointer;
+}
+.ref:hover { border-color: var(--selected); }
+
+.articles h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.articles ol { list-style: none; margin: 0; padding: 0; }
+.article { display: flex; gap: 8px; padding: 8px; margin: 0 -8px; border-top: 1px solid var(--line); border-radius: 4px; scroll-margin: 16px; }
+.a-n { min-width: 16px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.a-title { margin: 0 0 4px; font-size: 15px; line-height: 1.45; }
+.a-meta { margin: 0; font-size: 13px; color: var(--muted); }
+.source-link { color: var(--selected); }
+.article.flash { animation: flash 1.5s ease-out; } /* D8: 1.5초 배경 강조 */
+@keyframes flash { from { background: #fff1c2; } to { background: transparent; } }
+details { margin-top: 8px; }
+summary { min-height: 44px; display: flex; align-items: center; font-size: 13px; color: var(--selected); cursor: pointer; }
+.disclaimer { margin: 24px 0 0; font-size: 13px; color: var(--muted); }
+
+/* D14: 768px 미만은 지도 위 50vh, 라벨은 키워드만, 패널은 아래에서 올라오는 시트 */
 @media (max-width: 767px) {
-  body { padding: 12px; }
-  .layout { grid-template-columns: 1fr; }
-  .map { height: 50vh; touch-action: pan-y; }
+  .header { padding: 12px 16px 8px; }
+  .banner { margin: 0 16px 8px; }
+  .layout { grid-template-columns: 1fr; gap: 16px; padding: 8px 16px 24px; }
+  .map { height: 50vh; min-height: 0; touch-action: pan-y; }
   .label .nm { display: none; }
+  .panel { max-height: none; overflow: visible; padding: 0; }
+  .panel.open {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+    max-height: 70vh; overflow-y: auto; padding: 8px 16px 24px;
+    background: #fff; border-radius: 16px 16px 0 0; box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.18);
+    animation: sheet-up 200ms ease-out;
+  }
+  .panel.open::before {
+    content: ""; display: block; width: 40px; height: 4px; margin: 0 auto 8px; border-radius: 2px; background: var(--line);
+  }
+}
+@keyframes sheet-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .panel.open, .article.flash { animation: none; }
+  .article.flash { background: #fff1c2; }
 }
