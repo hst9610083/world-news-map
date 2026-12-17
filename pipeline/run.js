@@ -8,19 +8,21 @@ import { createGdeltClient } from './gdelt.js';
 import { buildUrl, pickArticles } from './news.js';
 import { requestDigest, validateDigest } from './digest.js';
 import { buildCountryEntry, mergeToday, parseCycleHours, readPrevious, writeToday } from './today.js';
+import { addFirstParagraphs, createPageFetcher } from './paragraph.js';
 
 export const OUTPUT_FILE = fileURLToPath(new URL('../public/data/today.json', import.meta.url));
 
 // 나라 하나: GDELT → 기사 고르기 → AI 요약 → 검증 → today.json 항목.
 // 결과: { ok: true, entry } 또는 { ok: false, step, reason }
-export async function processCountry(country, { gdelt, digest, runAt }) {
+// paragraphs(articles): 상위 3건에 첫 문단을 붙인다. 없으면 헤드라인만으로 요약한다.
+export async function processCountry(country, { gdelt, digest, runAt, paragraphs }) {
   const res = await gdelt.getJson(buildUrl(country), country.code);
   if (!res.ok) return { ok: false, step: 'gdelt', reason: res.reason };
 
   const picked = pickArticles(res.json?.articles);
   if (!picked.ok) return { ok: false, step: 'news', reason: `${picked.reason} (${picked.articles.length}건)` };
-  const articles = picked.articles;
-  // TODO(Next Step 9): 상위 3건 첫 문단(a.firstParagraph)을 여기서 붙인다.
+  // 첫 문단은 메모리로만 digest에 넘기고, today.json에는 들어가지 않는다(buildCountryEntry가 쓰지 않음).
+  const articles = paragraphs ? await paragraphs(picked.articles) : picked.articles;
 
   const ai = await digest(country, articles);
   if (!ai.ok) return { ok: false, step: 'digest', reason: ai.reason };
@@ -43,12 +45,14 @@ export async function runPipeline({
   cycleHours,
   now = () => new Date(),
   maxAiCalls = countries.length,
+  pages = null, // 첫 문단 가져오기(paragraph.js). null이면 헤드라인만
   log = console.log,
 }) {
   const runAt = now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const entries = {};
   const failures = [];
   let aiCalls = 0;
+  const usedDomains = new Set(); // 같은 언론사에는 실행 전체에서 1건만 요청
 
   const limitedDigest = async (country, articles) => {
     if (aiCalls >= maxAiCalls) return { ok: false, reason: 'ai-call-limit' };
@@ -59,7 +63,10 @@ export async function runPipeline({
   for (const country of countries) {
     let r;
     try {
-      r = await processCountry(country, { gdelt, digest: limitedDigest, runAt });
+      const paragraphs = pages
+        ? (articles) => addFirstParagraphs(articles, { pages, usedDomains, log: (line) => log(`  ${country.code} ${line}`) })
+        : null;
+      r = await processCountry(country, { gdelt, digest: limitedDigest, runAt, paragraphs });
     } catch (err) {
       r = { ok: false, step: 'crash', reason: err.message }; // 예상 못 한 오류도 그 나라만 실패
     }
@@ -99,7 +106,9 @@ async function main() {
 
   const cycleHours = parseCycleHours(process.env.CYCLE_HOURS);
   const previous = readPrevious(OUTPUT_FILE);
-  console.log(`나라 ${countries.length}개, 주기 ${cycleHours}시간, 직전 데이터 ${previous ? '있음' : '없음'}`);
+  // NO_FIRST_PARAGRAPH=1이면 헤드라인만으로(Next Step 9 전 상태로) 돌린다
+  const withParagraphs = process.env.NO_FIRST_PARAGRAPH !== '1';
+  console.log(`나라 ${countries.length}개, 주기 ${cycleHours}시간, 직전 데이터 ${previous ? '있음' : '없음'}, 첫 문단 ${withParagraphs ? '가져옴' : '안 가져옴'}`);
 
   const { today, succeeded, failures, aiCalls } = await runPipeline({
     countries,
@@ -107,6 +116,7 @@ async function main() {
     digest: (country, articles) => requestDigest(country, articles, { client }),
     previous,
     cycleHours,
+    pages: withParagraphs ? createPageFetcher() : null,
   });
 
   writeToday(OUTPUT_FILE, today);

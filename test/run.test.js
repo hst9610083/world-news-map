@@ -84,3 +84,24 @@ test('runPipeline: 기사가 3건 미만이면 news 단계에서 실패', async 
   assert.equal(r.failures[0].step, 'news');
   assert.equal(r.aiCalls, 0);
 });
+
+test('runPipeline: 첫 문단은 상위 기사에 붙어 AI로 가지만 today.json에는 들어가지 않는다', async () => {
+  const seen = [];
+  const digest = async (c, articles) => { seen.push(articles); return { ok: true, raw: goodRaw(`${c.name}뉴스`) }; };
+  const asked = [];
+  const pages = { firstParagraph: async (url) => { asked.push(url); return { ok: true, text: `첫 문단 ${url}` }; } };
+  const r = await runPipeline({ countries: COUNTRIES, gdelt: fakeGdelt(), digest, pages, previous: null, cycleHours: 12, now: NOW, log: quiet });
+  assert.equal(seen[0][0].firstParagraph, '첫 문단 https://site0.ja/0');
+  assert.equal(seen[0].filter((a) => a.firstParagraph).length, 3); // 상위 3건만
+  assert.equal(asked.length, 6); // 두 나라 × 3건(도메인이 모두 다름)
+  assert.ok(!JSON.stringify(r.today).includes('첫 문단'));
+});
+
+test('runPipeline: 첫 문단 가져오기가 터져도 헤드라인만으로 성공, pages 없으면 헤드라인만', async () => {
+  const pages = { firstParagraph: async () => { throw new Error('boom'); } };
+  const r = await runPipeline({ countries: COUNTRIES.slice(0, 1), gdelt: fakeGdelt(), digest: fakeDigest({}), pages, previous: null, cycleHours: 12, now: NOW, log: quiet });
+  assert.deepEqual(r.succeeded, ['JP']);
+  let got;
+  await runPipeline({ countries: COUNTRIES.slice(0, 1), gdelt: fakeGdelt(), digest: async (c, a) => { got = a; return { ok: true, raw: goodRaw('뉴스') }; }, previous: null, cycleHours: 12, now: NOW, log: quiet });
+  assert.ok(got.every((a) => !a.firstParagraph));
+});
