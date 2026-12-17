@@ -1,0 +1,126 @@
+// 파이프라인의 유일한 실행 진입점: `npm run pipeline`
+// 순서만 담당한다: 직전 today.json 읽기 → 나라마다 news → digest → 마지막에 today 저장.
+// 한 나라가 실패해도 멈추지 않는다. 실패한 나라는 today.js가 직전 데이터를 유지한다.
+import { fileURLToPath } from 'node:url';
+import Anthropic from '@anthropic-ai/sdk';
+import { loadCountries, checkCountries } from './countries.js';
+import { createGdeltClient } from './gdelt.js';
+import { buildUrl, pickArticles } from './news.js';
+import { requestDigest, validateDigest } from './digest.js';
+import { buildCountryEntry, mergeToday, parseCycleHours, readPrevious, writeToday } from './today.js';
+
+export const OUTPUT_FILE = fileURLToPath(new URL('../public/data/today.json', import.meta.url));
+
+// 나라 하나: GDELT → 기사 고르기 → AI 요약 → 검증 → today.json 항목.
+// 결과: { ok: true, entry } 또는 { ok: false, step, reason }
+export async function processCountry(country, { gdelt, digest, runAt }) {
+  const res = await gdelt.getJson(buildUrl(country), country.code);
+  if (!res.ok) return { ok: false, step: 'gdelt', reason: res.reason };
+
+  const picked = pickArticles(res.json?.articles);
+  if (!picked.ok) return { ok: false, step: 'news', reason: `${picked.reason} (${picked.articles.length}건)` };
+  const articles = picked.articles;
+  // TODO(Next Step 9): 상위 3건 첫 문단(a.firstParagraph)을 여기서 붙인다.
+
+  const ai = await digest(country, articles);
+  if (!ai.ok) return { ok: false, step: 'digest', reason: ai.reason };
+
+  const checked = validateDigest(ai.raw, articles.length);
+  if (!checked.ok) return { ok: false, step: 'validate', reason: checked.reason };
+
+  const entry = buildCountryEntry(checked, articles, runAt);
+  if (!entry) return { ok: false, step: 'today', reason: 'ref-without-link' };
+  return { ok: true, entry };
+}
+
+// 전체 실행. 바깥 세계(GDELT, AI, 파일, 시계)를 모두 바꿔 끼울 수 있어서 테스트가 실제로 나가지 않는다.
+// maxAiCalls: AI 호출 수 상한. R8(지출 상한) 결정 전까지는 나라 수와 같다.
+export async function runPipeline({
+  countries,
+  gdelt,
+  digest,
+  previous,
+  cycleHours,
+  now = () => new Date(),
+  maxAiCalls = countries.length,
+  log = console.log,
+}) {
+  const runAt = now().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const entries = {};
+  const failures = [];
+  let aiCalls = 0;
+
+  const limitedDigest = async (country, articles) => {
+    if (aiCalls >= maxAiCalls) return { ok: false, reason: 'ai-call-limit' };
+    aiCalls++;
+    return digest(country, articles);
+  };
+
+  for (const country of countries) {
+    let r;
+    try {
+      r = await processCountry(country, { gdelt, digest: limitedDigest, runAt });
+    } catch (err) {
+      r = { ok: false, step: 'crash', reason: err.message }; // 예상 못 한 오류도 그 나라만 실패
+    }
+    if (r.ok) {
+      entries[country.code] = r.entry;
+      log(`✔ ${country.code} ${country.name}: ${r.entry.keyword}`);
+    } else {
+      failures.push({ code: country.code, ...r });
+      const kept = previous?.countries?.[country.code] ? '직전 데이터 유지 시도' : '준비 중';
+      log(`✖ ${country.code} ${country.name}: ${r.step} ${r.reason} → ${kept}`);
+    }
+  }
+
+  const today = mergeToday({ previous, entries, countries, runAt, cycleHours });
+  return { today, succeeded: Object.keys(entries), failures, aiCalls };
+}
+
+async function main() {
+  const countries = loadCountries();
+  const problems = checkCountries(countries);
+  if (problems.length) {
+    console.error('countries.json에 문제가 있어요:\n- ' + problems.join('\n- '));
+    process.exit(1);
+  }
+
+  // 20개국 GDELT를 다 기다린 뒤에 키 문제를 알면 늦다. 시작할 때 무료 API(모델 목록)로 인증을 확인한다.
+  const client = new Anthropic();
+  try {
+    await client.models.list({ limit: 1 });
+  } catch (err) {
+    const hint = err instanceof Anthropic.AuthenticationError
+      ? 'API 키가 맞지 않아요.'
+      : 'Claude API 인증 정보를 찾지 못했거나 연결하지 못했어요.';
+    console.error(`${hint} .env.example을 .env로 복사하고 ANTHROPIC_API_KEY를 넣어 주세요.\n(${err.message})`);
+    process.exit(1);
+  }
+
+  const cycleHours = parseCycleHours(process.env.CYCLE_HOURS);
+  const previous = readPrevious(OUTPUT_FILE);
+  console.log(`나라 ${countries.length}개, 주기 ${cycleHours}시간, 직전 데이터 ${previous ? '있음' : '없음'}`);
+
+  const { today, succeeded, failures, aiCalls } = await runPipeline({
+    countries,
+    gdelt: createGdeltClient(),
+    digest: (country, articles) => requestDigest(country, articles, { client }),
+    previous,
+    cycleHours,
+  });
+
+  writeToday(OUTPUT_FILE, today);
+  const shown = Object.keys(today.countries).length;
+  console.log(`\n저장: ${OUTPUT_FILE}`);
+  console.log(`성공 ${succeeded.length} · 실패 ${failures.length} · 지도에 보일 나라 ${shown} · AI 호출 ${aiCalls}번`);
+  // 하나도 성공하지 못하면 파일은 저장하되(직전 데이터 유지) 실패로 끝낸다. 크론에서 빨간불로 보이게.
+  if (succeeded.length === 0) process.exit(1);
+}
+
+// `node pipeline/run.js`로 직접 실행할 때만 main을 돈다(테스트에서 import할 때는 안 돈다).
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

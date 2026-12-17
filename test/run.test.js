@@ -1,0 +1,86 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { runPipeline } from '../pipeline/run.js';
+
+const COUNTRIES = [
+  { code: 'JP', fips: 'JA', name: '일본' },
+  { code: 'US', fips: 'US', name: '미국' },
+];
+const NOW = () => new Date('2026-12-17T12:00:00.000Z');
+const RUN = '2026-12-17T12:00:00Z';
+const quiet = () => {};
+
+const gdeltArticles = (fips) => Array.from({ length: 5 }, (_, i) => ({
+  url: `https://site${i}.${fips.toLowerCase()}/${i}`, title: `${fips} 기사 ${i + 1}`,
+  domain: `site${i}.${fips.toLowerCase()}`, seendate: '20261217T030000Z',
+}));
+
+// 주소에 들어간 sourcecountry로 나라를 알아보는 가짜 GDELT
+const fakeGdelt = (fail = []) => ({
+  getJson: async (url) => {
+    const fips = new URL(url).searchParams.get('query').split(':')[1];
+    if (fail.includes(fips)) return { ok: false, reason: 'rate-limited' };
+    return { ok: true, json: { articles: gdeltArticles(fips) } };
+  },
+});
+
+const goodRaw = (kw) => ({
+  keyword: kw,
+  summary: [{ text: '하나', refs: [1] }, { text: '둘', refs: [2] }, { text: '셋', refs: [3] }],
+  titles_ko: [{ n: 1, title: '제목1' }, { n: 2, title: '제목2' }, { n: 3, title: '제목3' }],
+});
+const fakeDigest = (byCode) => async (country) => byCode[country.code] ?? { ok: true, raw: goodRaw(`${country.name}뉴스`) };
+
+test('runPipeline: 모든 나라가 성공하면 today.json에 다 들어가고 시각은 실행 시각', async () => {
+  const r = await runPipeline({ countries: COUNTRIES, gdelt: fakeGdelt(), digest: fakeDigest({}), previous: null, cycleHours: 12, now: NOW, log: quiet });
+  assert.deepEqual(r.succeeded, ['JP', 'US']);
+  assert.equal(r.today.updated_at, RUN);
+  assert.equal(r.today.countries.JP.updated_at, RUN);
+  assert.equal(r.today.countries.JP.keyword, '일본뉴스');
+  assert.equal(r.today.countries.JP.headlines[0].url, 'https://site0.ja/0'); // 링크는 원본 기사에서
+  assert.equal(r.aiCalls, 2);
+});
+
+test('runPipeline: GDELT 실패 나라는 직전 데이터를 유지하고, AI를 부르지 않는다', async () => {
+  const prevUS = { updated_at: '2026-12-17T00:00:00Z', keyword: '예전', summary: [], headlines: [] };
+  const r = await runPipeline({
+    countries: COUNTRIES, gdelt: fakeGdelt(['US']), digest: fakeDigest({}),
+    previous: { countries: { US: prevUS } }, cycleHours: 12, now: NOW, log: quiet,
+  });
+  assert.deepEqual(r.succeeded, ['JP']);
+  assert.equal(r.failures[0].step, 'gdelt');
+  assert.deepEqual(r.today.countries.US, prevUS);
+  assert.equal(r.aiCalls, 1);
+});
+
+test('runPipeline: AI 실패·검증 실패·예상 못 한 오류도 그 나라만 실패한다', async () => {
+  const badKeyword = { ok: true, raw: { ...goodRaw('x'), keyword: '엔' } };
+  const steps = {};
+  for (const [label, digest] of [
+    ['digest', fakeDigest({ JP: { ok: false, reason: 'refusal' } })],
+    ['validate', fakeDigest({ JP: badKeyword })],
+    ['crash', async (c) => { if (c.code === 'JP') throw new Error('boom'); return { ok: true, raw: goodRaw('미국뉴스') }; }],
+  ]) {
+    const r = await runPipeline({ countries: COUNTRIES, gdelt: fakeGdelt(), digest, previous: null, cycleHours: 12, now: NOW, log: quiet });
+    steps[label] = r.failures.map((f) => `${f.code}:${f.step}`);
+    assert.deepEqual(r.succeeded, ['US'], label);
+    assert.ok(!('JP' in r.today.countries), label);
+  }
+  assert.deepEqual(steps, { digest: ['JP:digest'], validate: ['JP:validate'], crash: ['JP:crash'] });
+});
+
+test('runPipeline: AI 호출 수 상한을 넘으면 나머지 나라는 AI를 부르지 않는다 (R8 대비)', async () => {
+  let calls = 0;
+  const digest = async (c) => { calls++; return { ok: true, raw: goodRaw(`${c.name}뉴스`) }; };
+  const r = await runPipeline({ countries: COUNTRIES, gdelt: fakeGdelt(), digest, previous: null, cycleHours: 12, now: NOW, maxAiCalls: 1, log: quiet });
+  assert.equal(calls, 1);
+  assert.deepEqual(r.succeeded, ['JP']);
+  assert.equal(r.failures[0].reason, 'ai-call-limit');
+});
+
+test('runPipeline: 기사가 3건 미만이면 news 단계에서 실패', async () => {
+  const gdelt = { getJson: async () => ({ ok: true, json: { articles: gdeltArticles('JA').slice(0, 2) } }) };
+  const r = await runPipeline({ countries: COUNTRIES.slice(0, 1), gdelt, digest: fakeDigest({}), previous: null, cycleHours: 12, now: NOW, log: quiet });
+  assert.equal(r.failures[0].step, 'news');
+  assert.equal(r.aiCalls, 0);
+});

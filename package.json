@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "pipeline": "node --env-file=.env pipeline/run.js",
+    "pipeline": "node --env-file-if-exists=.env pipeline/run.js",
     "test": "node --test"
   },
   "devDependencies": {
@@ -15,7 +15,7 @@
   },
   "description": "오늘의 세계 지도: 20개국 뉴스 키워드와 3줄 요약",
   "engines": {
-    "node": ">=20.6"
+    "node": ">=22.9"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0"
