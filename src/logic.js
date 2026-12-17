@@ -71,3 +71,26 @@ export function formatTime(iso, now) {
   else relative = `${Math.floor(minutes / (24 * 60))}일 전`;
   return `${absolute} · ${relative}`;
 }
+
+// 겹치는 라벨 고르기(D17): order 순서대로 하나씩 놓고, 이미 놓인 라벨과 겹치면 숨긴다.
+// boxes: { 코드: {left, top, right, bottom} } (화면 좌표). 반환: 숨길 코드의 Set.
+export function hiddenLabels(order, boxes, pad = 2) {
+  const kept = [];
+  const hidden = new Set();
+  const overlaps = (a, b) =>
+    a.left < b.right + pad && b.left < a.right + pad && a.top < b.bottom + pad && b.top < a.bottom + pad;
+  for (const code of order) {
+    const box = boxes[code];
+    if (!box) continue;
+    if (kept.some((k) => overlaps(box, k))) hidden.add(code);
+    else kept.push(box);
+  }
+  return hidden;
+}
+
+// 서→동 순서(D15 Tab 순서, D16 등장 순서): 라벨 경도 순, 같으면 코드 순
+export function westToEast(countries) {
+  return [...countries]
+    .sort((a, b) => a.label[0] - b.label[0] || a.code.localeCompare(b.code))
+    .map((c) => c.code);
+}

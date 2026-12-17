@@ -164,3 +164,32 @@ test('기록: 앞으로 가기로 다시 열면, 닫을 때 다시 뒤로 간다
   sel.select(null);
   assert.equal(b.index, 0);
 });
+
+// ── 라벨 겹침·순서 ──
+import { hiddenLabels, westToEast } from '../src/logic.js';
+const box = (left, top, w = 40, h = 20) => ({ left, top, right: left + w, bottom: top + h });
+
+test('hiddenLabels: 앞 순서 라벨을 남기고, 겹치는 뒤 라벨만 숨긴다', () => {
+  const boxes = { JP: box(0, 0), US: box(30, 10), BR: box(200, 0) };
+  assert.deepEqual([...hiddenLabels(['JP', 'US', 'BR'], boxes)], ['US']);
+  assert.deepEqual([...hiddenLabels(['US', 'JP', 'BR'], boxes)], ['JP']); // 순서가 바뀌면 숨는 쪽도 바뀐다
+});
+
+test('hiddenLabels: 숨은 라벨은 다른 라벨을 가리지 않고, 화면 밖(상자 없음)은 건너뛴다', () => {
+  // JP와 US가 겹쳐 US가 숨음 → US와만 겹치는 BR은 남는다
+  const boxes = { JP: box(0, 0), US: box(35, 0), BR: box(70, 0) };
+  assert.deepEqual([...hiddenLabels(['JP', 'US', 'BR'], boxes)], ['US']);
+  assert.equal(hiddenLabels(['JP', 'US'], { JP: box(0, 0) }).size, 0);
+});
+
+test('hiddenLabels: 딱 붙은 라벨도 여백(2px) 안이면 겹침으로 본다', () => {
+  assert.equal(hiddenLabels(['JP', 'US'], { JP: box(0, 0), US: box(41, 0) }).size, 1);
+  assert.equal(hiddenLabels(['JP', 'US'], { JP: box(0, 0), US: box(43, 0) }).size, 0);
+});
+
+test('westToEast: 라벨 경도 순(서→동)', () => {
+  const list = [
+    { code: 'JP', label: [138, 36] }, { code: 'US', label: [-98, 39] }, { code: 'BR', label: [-52, -10] },
+  ];
+  assert.deepEqual(westToEast(list), ['US', 'BR', 'JP']);
+});
