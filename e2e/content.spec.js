@@ -25,7 +25,7 @@ test('근거 번호를 누르면 그 기사가 강조된다', async ({ page }) =
 
 test('이전 수집분: 라벨 60%, 패널 배지, 헤더 N개 최신, 데이터 없는 나라는 준비 중', async ({ page }) => {
   await openSite(page);
-  await expect(page.locator('.fresh-count')).toHaveText('3개국 중 1개 최신');
+  await expect(page.locator('.fresh-count')).toHaveText('20개국 중 1개 최신');
   await expect(label(page, 'US')).toHaveClass(/stale/);
   await expect(label(page, 'US')).toHaveCSS('opacity', '0.6');
   await expect(label(page, 'BR')).toContainText('준비 중');
@@ -65,7 +65,7 @@ test('주기×2가 지나면 오래된 정보 배너, ×3이 지난 나라는 �
   await openSite(page, { at: new Date('2026-12-18T16:00:00Z') }); // 전체 시각 + 37시간
   await expect(page.locator('.banner')).toContainText('오래된 정보');
   await expect(label(page, 'JP')).toContainText('준비 중');
-  await expect(page.locator('.fresh-count')).toHaveText('3개국 중 0개 최신');
+  await expect(page.locator('.fresh-count')).toHaveText('20개국 중 0개 최신');
 });
 
 test('핸드폰 폭에서는 패널이 아래 시트로 열린다', async ({ page }) => {

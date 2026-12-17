@@ -1,5 +1,22 @@
 [
   { "code": "JP", "fips": "JA", "mapId": "392", "name": "일본", "label": [138, 36.5], "priority": 1 },
   { "code": "US", "fips": "US", "mapId": "840", "name": "미국", "label": [-98, 39], "priority": 2 },
-  { "code": "BR", "fips": "BR", "mapId": "076", "name": "브라질", "label": [-52, -10], "priority": 3 }
+  { "code": "BR", "fips": "BR", "mapId": "076", "name": "브라질", "label": [-52, -10], "priority": 3 },
+  { "code": "CN", "fips": "CH", "mapId": "156", "name": "중국", "label": [104, 35], "priority": 4 },
+  { "code": "KR", "fips": "KS", "mapId": "410", "name": "한국", "label": [127.8, 36.3], "priority": 5 },
+  { "code": "IN", "fips": "IN", "mapId": "356", "name": "인도", "label": [79, 22], "priority": 6 },
+  { "code": "GB", "fips": "UK", "mapId": "826", "name": "영국", "label": [-2, 53.5], "priority": 7 },
+  { "code": "DE", "fips": "GM", "mapId": "276", "name": "독일", "label": [10.4, 51.2], "priority": 8 },
+  { "code": "RU", "fips": "RS", "mapId": "643", "name": "러시아", "label": [95, 62], "priority": 9 },
+  { "code": "FR", "fips": "FR", "mapId": "250", "name": "프랑스", "label": [2.5, 46.5], "priority": 10 },
+  { "code": "UA", "fips": "UP", "mapId": "804", "name": "우크라이나", "label": [31.5, 49], "priority": 11 },
+  { "code": "TR", "fips": "TU", "mapId": "792", "name": "튀르키예", "label": [35, 39], "priority": 12 },
+  { "code": "IL", "fips": "IS", "mapId": "376", "name": "이스라엘", "label": [34.9, 31.4], "priority": 13 },
+  { "code": "AU", "fips": "AS", "mapId": "036", "name": "호주", "label": [134, -25], "priority": 14 },
+  { "code": "CA", "fips": "CA", "mapId": "124", "name": "캐나다", "label": [-106, 58], "priority": 15 },
+  { "code": "MX", "fips": "MX", "mapId": "484", "name": "멕시코", "label": [-102, 23.5], "priority": 16 },
+  { "code": "ID", "fips": "ID", "mapId": "360", "name": "인도네시아", "label": [114, -1], "priority": 17 },
+  { "code": "EG", "fips": "EG", "mapId": "818", "name": "이집트", "label": [30, 26.5], "priority": 18 },
+  { "code": "ZA", "fips": "SF", "mapId": "710", "name": "남아공", "label": [24, -29.5], "priority": 19 },
+  { "code": "NG", "fips": "NI", "mapId": "566", "name": "나이지리아", "label": [8, 9.5], "priority": 20 }
 ]
