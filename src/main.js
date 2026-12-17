@@ -22,7 +22,7 @@ const el = (tag, props = {}, ...children) => {
 
 const app = document.querySelector('#app');
 const title = el('h1', { textContent: '오늘의 세계 지도' });
-const fresh = el('p', { className: 'fresh' });
+const fresh = el('p', { className: 'fresh-count' });
 const banner = el('div', { className: 'banner' });
 banner.setAttribute('aria-live', 'polite'); // aria-live는 배너에만(R21)
 const mapBox = el('div', { className: 'map' });

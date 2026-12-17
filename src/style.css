@@ -20,7 +20,7 @@ button { font: inherit; color: inherit; }
 
 .header { display: flex; align-items: baseline; gap: 16px; padding: 16px 24px 8px; }
 .header h1 { margin: 0; font-size: 20px; font-weight: 700; }
-.fresh { margin: 0; font-size: 13px; color: var(--muted); }
+.fresh-count { margin: 0; font-size: 13px; color: var(--muted); }
 .banner:empty { display: none; }
 .banner { margin: 0 24px 8px; padding: 8px 16px; border-radius: 8px; background: #fff4d6; font-size: 13px; }
 .banner.error { background: #fde8e4; }

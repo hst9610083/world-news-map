@@ -1,0 +1,40 @@
+# push·PR마다 테스트(R20). 크론 배포(pipeline.yml, Next Step 10)와는 따로 둔다.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 단위 테스트
+        run: npm test
+      - name: 크로미움 설치
+        run: npx playwright install --with-deps chromium
+      - name: 브라우저 테스트
+        run: npm run test:e2e
+      - name: 실패하면 보고서 올리기
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
