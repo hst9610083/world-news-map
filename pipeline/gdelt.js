@@ -1,18 +1,33 @@
 // GDELT 요청 + 재시도 (Next Step 2의 [AI] 몫, 설계 R1).
 // 규칙:
 //  - 요청과 요청 사이는 최소 6초 (GDELT는 약 5초에 한 번을 권한다)
-//  - 응답이 JSON이 아니면(보통 '천천히 요청하라'는 안내문) 10초 기다린 뒤 다시 요청, 최대 2번
-//  - 30초 안에 응답이 없거나 네트워크·HTTP 오류여도 같은 재시도를 탄다
-//  - 그래도 JSON이 아니면 { ok: false, reason: 'rate-limited' }를 돌려준다
-//    → 호출한 쪽이 그 나라를 이번 실행에서 실패로 처리한다(직전 데이터 유지)
+//  - 실패하면 점점 길게 기다린 뒤 다시 요청한다: 15초 → 45초 (최대 2번)
+//    서버가 Retry-After를 주면 그 값을 따른다(최대 90초)
+//  - 30초 안에 응답이 없으면 끊는다. 없으면 크론이 끝없이 멈출 수 있다
+//  - 실패 이유를 나눠서 돌려준다
+//      rate-limited : 429 또는 JSON이 아닌 안내문("천천히 요청하라") — 요청이 너무 잦음
+//      unreachable  : 시간 초과·연결 실패·5xx — GDELT가 응답하지 않음
+//      http-error   : 그 밖의 4xx — 주소나 요청 자체가 잘못됨(재시도해도 소용없어서 바로 멈춘다)
+//  - 나라 3개가 연달아 실패하면 이번 실행에서는 GDELT를 쉬게 한다(gdelt-paused).
+//    GDELT가 막혔을 때 나라마다 3분씩 기다려 실행이 1시간을 넘기는 것을 막는다.
+//    호출한 쪽은 그 나라를 실패로 처리한다(직전 데이터 유지).
 // fetch·sleep·now·log를 바꿔 끼울 수 있어서 테스트가 실제로 기다리거나 인터넷에 나가지 않는다.
 
 export const GAP_MS = 6000;
-export const RETRY_WAIT_MS = 10000;
-export const MAX_RETRIES = 2;
-export const TIMEOUT_MS = 30000; // 응답이 없으면 30초에 끊는다. 없으면 크론이 끝없이 멈출 수 있다
+export const RETRY_WAITS_MS = [15000, 45000];
+export const MAX_RETRIES = RETRY_WAITS_MS.length;
+export const MAX_RETRY_AFTER_MS = 90000;
+export const TIMEOUT_MS = 30000;
+export const PAUSE_AFTER_FAILURES = 3;
 
 const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Retry-After 헤더(초 단위 숫자)를 ms로. 없거나 이상하면 null.
+export function parseRetryAfter(value) {
+  const n = Number(value);
+  if (value == null || value === '' || !Number.isFinite(n) || n < 0) return null;
+  return Math.min(n * 1000, MAX_RETRY_AFTER_MS);
+}
 
 export function createGdeltClient({
   fetch = globalThis.fetch,
@@ -22,6 +37,7 @@ export function createGdeltClient({
   timeoutMs = TIMEOUT_MS,
 } = {}) {
   let lastRequestAt = -Infinity;
+  let failuresInRow = 0;
 
   // 마지막 요청에서 GAP_MS가 지나지 않았으면 남은 만큼 기다린다.
   async function waitForGap() {
@@ -30,38 +46,57 @@ export function createGdeltClient({
     lastRequestAt = now();
   }
 
-  // 한 번 요청해서 { json } 또는 { error }를 돌려준다. 던지지 않는다.
+  // 한 번 요청해서 { json } 또는 { kind, error, retryAfterMs }를 돌려준다. 던지지 않는다.
   async function requestOnce(url) {
     await waitForGap();
-    let text;
+    let res, text;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+      res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
       text = await res.text();
-      if (!res.ok) return { error: `HTTP ${res.status}` };
     } catch (err) {
-      const why = err.name === 'TimeoutError' ? `timeout ${timeoutMs / 1000}초` : err.message;
-      return { error: `network: ${why}` };
+      const why = err.name === 'TimeoutError' ? `${timeoutMs / 1000}초 안에 응답 없음` : err.message;
+      return { kind: 'unreachable', error: `연결 실패: ${why}` };
+    }
+    if (!res.ok) {
+      const retryAfterMs = parseRetryAfter(res.headers?.get?.('retry-after'));
+      if (res.status === 429) return { kind: 'rate-limited', error: 'HTTP 429 요청 제한', retryAfterMs };
+      if (res.status >= 500) return { kind: 'unreachable', error: `HTTP ${res.status} 서버 오류`, retryAfterMs };
+      return { kind: 'http-error', error: `HTTP ${res.status}` };
     }
     try {
       return { json: JSON.parse(text) };
     } catch {
-      return { error: 'not-json', preview: text.slice(0, 80) };
+      return { kind: 'rate-limited', error: 'JSON 아닌 안내문', preview: text.slice(0, 80) };
     }
   }
 
   // label은 로그용 이름(예: 'JP').
   async function getJson(url, label = url) {
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    if (failuresInRow >= PAUSE_AFTER_FAILURES) {
+      log(`[gdelt] ${label}: 건너뜀 (앞의 ${failuresInRow}개국이 연달아 실패해서 이번 실행은 GDELT를 쉬어요)`);
+      return { ok: false, reason: 'gdelt-paused', attempts: 0 };
+    }
+    let last;
+    let attempt = 0;
+    for (; attempt <= MAX_RETRIES; attempt++) {
       if (attempt > 0) {
-        log(`[gdelt] ${label}: ${RETRY_WAIT_MS / 1000}초 뒤 다시 요청 (${attempt}/${MAX_RETRIES})`);
-        await sleep(RETRY_WAIT_MS);
+        const wait = last.retryAfterMs ?? RETRY_WAITS_MS[attempt - 1];
+        log(`[gdelt] ${label}: ${Math.round(wait / 1000)}초 뒤 다시 요청 (${attempt}/${MAX_RETRIES})`);
+        await sleep(wait);
       }
       const result = await requestOnce(url);
-      if (result.json !== undefined) return { ok: true, json: result.json, attempts: attempt + 1 };
+      if (result.json !== undefined) {
+        failuresInRow = 0;
+        return { ok: true, json: result.json, attempts: attempt + 1 };
+      }
+      last = result;
       log(`[gdelt] ${label}: ${result.error}${result.preview ? ` "${result.preview}"` : ''}`);
+      if (result.kind === 'http-error') { attempt++; break; } // 재시도해도 같은 답
     }
-    log(`[gdelt] ${label}: rate-limited (재시도 ${MAX_RETRIES}번 모두 실패)`);
-    return { ok: false, reason: 'rate-limited', attempts: MAX_RETRIES + 1 };
+    failuresInRow++;
+    const why = { 'rate-limited': '요청 제한', unreachable: '응답 없음', 'http-error': '요청 오류' }[last.kind];
+    log(`[gdelt] ${label}: 실패 — ${why} (${last.kind}, ${attempt}번 시도)`);
+    return { ok: false, reason: last.kind, attempts: attempt };
   }
 
   return { getJson };

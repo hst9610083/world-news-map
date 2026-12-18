@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGdeltClient, GAP_MS, RETRY_WAIT_MS } from '../pipeline/gdelt.js';
+import { createGdeltClient, parseRetryAfter, GAP_MS, RETRY_WAITS_MS, PAUSE_AFTER_FAILURES } from '../pipeline/gdelt.js';
 
 // 가짜 시계: sleep하면 시간이 그만큼 흐른 것으로 친다. 실제로 기다리지 않는다.
 function fakeClock() {
@@ -21,8 +21,8 @@ function fakeFetch(bodies) {
     calls.push(url);
     const b = bodies.shift();
     if (b instanceof Error) throw b;
-    const { status = 200, body } = typeof b === 'string' ? { body: b } : b;
-    return { ok: status < 400, status, text: async () => body };
+    const { status = 200, body = '', headers = {} } = typeof b === 'string' ? { body: b } : b;
+    return { ok: status < 400, status, headers: { get: (k) => headers[k.toLowerCase()] ?? null }, text: async () => body };
   };
   fn.calls = calls;
   return fn;
@@ -40,7 +40,7 @@ test('첫 응답이 JSON이면 그대로 돌려준다', async () => {
   assert.deepEqual(clock.sleeps, []);
 });
 
-test('안내문이 오면 10초 기다려 다시 요청하고, 두 번째에 성공한다', async () => {
+test('안내문이 오면 15초 기다려 다시 요청하고, 두 번째에 성공한다', async () => {
   const clock = fakeClock();
   const fetch = fakeFetch([RATE_TEXT, '{"articles":[]}']);
   const client = createGdeltClient({ fetch, ...clock, log: quiet });
@@ -48,7 +48,7 @@ test('안내문이 오면 10초 기다려 다시 요청하고, 두 번째에 성
   assert.equal(r.ok, true);
   assert.equal(r.attempts, 2);
   assert.equal(fetch.calls.length, 2);
-  assert.deepEqual(clock.sleeps, [RETRY_WAIT_MS]); // 10초가 이미 6초 간격보다 길다
+  assert.deepEqual(clock.sleeps, [RETRY_WAITS_MS[0]]); // 15초가 이미 6초 간격보다 길다
 });
 
 test('세 번 모두 안내문이면 rate-limited로 실패하고 로그를 남긴다', async () => {
@@ -59,10 +59,11 @@ test('세 번 모두 안내문이면 rate-limited로 실패하고 로그를 남�
   const r = await client.getJson('u1', 'JP');
   assert.deepEqual(r, { ok: false, reason: 'rate-limited', attempts: 3 });
   assert.equal(fetch.calls.length, 3); // 처음 1번 + 재시도 2번, 그 이상은 안 한다
-  assert.ok(logs.at(-1).includes('rate-limited'));
+  assert.deepEqual(clock.sleeps, RETRY_WAITS_MS); // 15초 → 45초로 점점 길게
+  assert.ok(logs.at(-1).includes('요청 제한'));
 });
 
-test('네트워크 오류와 HTTP 오류도 같은 재시도를 탄다', async () => {
+test('연결 실패와 5xx도 같은 재시도를 탄다', async () => {
   const clock = fakeClock();
   const fetch = fakeFetch([new Error('ECONNRESET'), { status: 503, body: 'busy' }, '{"ok":1}']);
   const client = createGdeltClient({ fetch, ...clock, log: quiet });
@@ -96,5 +97,67 @@ test('응답이 없으면 시간 제한으로 끊고 재시도한다', async () 
   const r = await client.getJson('u1', 'JP');
   assert.equal(r.ok, true);
   assert.equal(r.attempts, 2);
-  assert.ok(logs.some((m) => m.includes('timeout')));
+  assert.ok(logs.some((m) => m.includes('안에 응답 없음')));
+});
+
+test('연결 실패·시간 초과·5xx만 계속되면 unreachable(응답 없음)으로 실패한다', async () => {
+  const clock = fakeClock();
+  const fetch = fakeFetch([new Error('fetch failed'), { status: 502 }, new Error('fetch failed')]);
+  const logs = [];
+  const client = createGdeltClient({ fetch, ...clock, log: (m) => logs.push(m) });
+  const r = await client.getJson('u1', 'US');
+  assert.deepEqual(r, { ok: false, reason: 'unreachable', attempts: 3 });
+  assert.ok(logs.at(-1).includes('응답 없음'));
+  assert.ok(!logs.some((m) => m.includes('요청 제한')));
+});
+
+test('429와 연결 실패가 섞이면 마지막 이유를 돌려준다', async () => {
+  const clock = fakeClock();
+  const fetch = fakeFetch([{ status: 429 }, { status: 429 }, new Error('fetch failed')]);
+  const client = createGdeltClient({ fetch, ...clock, log: quiet });
+  const r = await client.getJson('u1', 'JP');
+  assert.equal(r.reason, 'unreachable');
+});
+
+test('그 밖의 4xx는 재시도하지 않고 http-error로 바로 멈춘다', async () => {
+  const clock = fakeClock();
+  const fetch = fakeFetch([{ status: 400, body: 'bad query' }]);
+  const client = createGdeltClient({ fetch, ...clock, log: quiet });
+  const r = await client.getJson('u1', 'JP');
+  assert.deepEqual(r, { ok: false, reason: 'http-error', attempts: 1 });
+  assert.equal(fetch.calls.length, 1);
+  assert.deepEqual(clock.sleeps, []);
+});
+
+test('Retry-After가 오면 그만큼 기다리고, 90초를 넘으면 90초로 자른다', async () => {
+  const clock = fakeClock();
+  const fetch = fakeFetch([{ status: 429, headers: { 'retry-after': '20' } }, { status: 429, headers: { 'retry-after': '600' } }, '{"ok":1}']);
+  const client = createGdeltClient({ fetch, ...clock, log: quiet });
+  const r = await client.getJson('u1', 'JP');
+  assert.equal(r.ok, true);
+  assert.deepEqual(clock.sleeps, [20000, 90000]);
+  assert.equal(parseRetryAfter('abc'), null);
+  assert.equal(parseRetryAfter(null), null);
+});
+
+test('3개국이 연달아 실패하면 나머지 나라는 요청하지 않고 gdelt-paused로 건너뛴다', async () => {
+  const clock = fakeClock();
+  const fails = Array.from({ length: PAUSE_AFTER_FAILURES * 3 }, () => new Error('fetch failed'));
+  const fetch = fakeFetch(fails);
+  const client = createGdeltClient({ fetch, ...clock, log: quiet });
+  for (let i = 0; i < PAUSE_AFTER_FAILURES; i++) assert.equal((await client.getJson(`u${i}`)).reason, 'unreachable');
+  const calls = fetch.calls.length;
+  const r = await client.getJson('next', 'NG');
+  assert.deepEqual(r, { ok: false, reason: 'gdelt-paused', attempts: 0 });
+  assert.equal(fetch.calls.length, calls); // 요청이 더 나가지 않았다
+});
+
+test('중간에 한 나라라도 성공하면 연속 실패 수는 0으로 돌아간다', async () => {
+  const clock = fakeClock();
+  const f = () => [new Error('x'), new Error('x'), new Error('x')];
+  const fetch = fakeFetch([...f(), ...f(), '{"ok":1}', ...f(), ...f(), '{"ok":2}']);
+  const client = createGdeltClient({ fetch, ...clock, log: quiet });
+  const reasons = [];
+  for (let i = 0; i < 6; i++) { const r = await client.getJson(`u${i}`); reasons.push(r.ok ? 'ok' : r.reason); }
+  assert.deepEqual(reasons, ['unreachable', 'unreachable', 'ok', 'unreachable', 'unreachable', 'ok']);
 });
