@@ -34,7 +34,7 @@ jobs:
         id: pages
         uses: actions/configure-pages@v5
 
-      - name: 뉴스 모으기 (GDELT → 첫 문단 → Claude → today.json)
+      - name: 뉴스 모으기 (GDELT → 첫 문단 → Claude 또는 무료 모드 → today.json)
         id: pipeline
         continue-on-error: true # 모든 나라가 실패해도 직전 데이터로 배포는 한다(만료 처리가 계속 돌게)
         env:
@@ -42,7 +42,11 @@ jobs:
           CYCLE_HOURS: ${{ vars.CYCLE_HOURS || '12' }}
           PREVIOUS_URL: ${{ steps.pages.outputs.base_url }}/data/today.json
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-        run: npm run pipeline
+          # Secrets에 키가 없으면 무료 시험 모드(AI 요약 없이 기사 목록만)로 돈다
+          NO_AI: ${{ secrets.ANTHROPIC_API_KEY == '' && '1' || '0' }}
+        run: |
+          if [ "$NO_AI" = "1" ]; then echo "::notice::ANTHROPIC_API_KEY가 없어서 무료 시험 모드로 돌아요(요약 없음)."; fi
+          npm run pipeline
 
       - name: today.json이 있는지 확인
         run: test -s public/data/today.json || { echo "today.json이 만들어지지 않았어요"; exit 1; }
