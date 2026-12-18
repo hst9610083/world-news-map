@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseHash, isStale, isExpired, isOutdated, countryState, freshCount, labelOrder, formatTime,
+  parseHash, parseDay, hashFor, kstDate, formatDay, isStale, isExpired, isOutdated, countryState, freshCount, labelOrder, formatTime,
 } from '../src/logic.js';
 import { createSelection } from '../src/history.js';
 
@@ -192,4 +192,76 @@ test('westToEast: 라벨 경도 순(서→동)', () => {
     { code: 'JP', label: [138, 36] }, { code: 'US', label: [-98, 39] }, { code: 'BR', label: [-52, -10] },
   ];
   assert.deepEqual(westToEast(list), ['US', 'BR', 'JP']);
+});
+
+test('주소: #날짜/나라 모양을 읽고 만든다', () => {
+  assert.equal(parseHash('#2026-12-17/jp', CODES), 'JP');
+  assert.equal(parseHash('#2026-12-17', CODES), null);
+  assert.equal(parseHash('#2026-12-17/XX', CODES), null);
+  assert.equal(parseDay('#2026-12-17/JP'), '2026-12-17');
+  assert.equal(parseDay('#JP'), null);
+  assert.equal(parseDay('#2026-02-30'), null); // 없는 날짜
+  assert.equal(hashFor('2026-12-17', 'JP'), '#2026-12-17/JP');
+  assert.equal(hashFor('2026-12-17', null), '#2026-12-17');
+  assert.equal(hashFor(null, 'JP'), '#JP');
+  assert.equal(hashFor(null, null), '');
+});
+
+test('날짜: 한국 날짜와 요일 표시', () => {
+  assert.equal(kstDate('2026-12-17T14:59:00Z'), '2026-12-17');
+  assert.equal(kstDate('2026-12-17T15:00:00Z'), '2026-12-18');
+  assert.equal(kstDate('oops'), null);
+  assert.equal(formatDay('2026-12-17'), '12월 17일 (목)');
+});
+
+test('기록: 날짜 바꾸기는 replace라 기록이 늘지 않고, 열린 나라는 그대로다', () => {
+  const { b, sel } = setup('');
+  sel.select('JP');
+  sel.selectDay('2026-12-16');
+  assert.equal(b.location.hash, '#2026-12-16/JP');
+  sel.selectDay('2026-12-15');
+  assert.equal(b.entries.length, 2);
+  assert.equal(sel.current, 'JP');
+  sel.selectDay(null);
+  assert.equal(b.location.hash, '#JP');
+});
+
+test('기록: 지난날 지도에서 나라를 열고 닫으면 그날 지도로 돌아간다', () => {
+  const { b, sel } = setup('#2026-12-16');
+  assert.equal(sel.day, '2026-12-16');
+  sel.select('US');
+  assert.equal(b.location.hash, '#2026-12-16/US');
+  b.history.back();
+  sel.onPopState();
+  assert.equal(sel.current, null);
+  assert.equal(sel.day, '2026-12-16');
+  assert.equal(b.location.hash, '#2026-12-16');
+});
+
+test('기록: #날짜/나라 링크로 열어도 뒤로 가기 한 번에 그날 지도로 닫힌다', () => {
+  const { b, sel } = setup('#2026-12-16/JP');
+  assert.equal(sel.current, 'JP');
+  assert.equal(sel.day, '2026-12-16');
+  assert.deepEqual(b.entries.map((e) => e.url), ['/world/#2026-12-16', '/world/#2026-12-16/JP']);
+});
+
+test('기록: 나라를 연 뒤 날짜를 바꾸고 뒤로 가기로 닫아도, 보던 날짜는 그대로다', () => {
+  const { b, sel } = setup('');
+  sel.select('JP');
+  sel.selectDay('2026-12-16');
+  b.history.back(); // 아래 기록은 날짜 없는 '/world/'
+  sel.onPopState();
+  assert.equal(sel.current, null);
+  assert.equal(sel.day, '2026-12-16');
+  assert.equal(b.location.hash, '#2026-12-16');
+});
+
+test('기록: 날짜를 바꾼 뒤 화면에서 닫아도(✕·Esc) 보던 날짜는 그대로다', () => {
+  const { b, sel } = setup('');
+  sel.select('JP');
+  sel.selectDay('2026-12-16');
+  sel.select(null); // back()을 부른다
+  sel.onPopState(); // 브라우저가 뒤늦게 보내는 popstate
+  assert.equal(sel.day, '2026-12-16');
+  assert.equal(b.location.hash, '#2026-12-16');
 });

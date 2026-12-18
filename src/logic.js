@@ -6,10 +6,41 @@ export const DEFAULT_CYCLE_HOURS = 12;
 const cycleOf = (today) =>
   Number.isInteger(today?.cycle_hours) && today.cycle_hours > 0 ? today.cycle_hours : DEFAULT_CYCLE_HOURS;
 
+// 주소 모양: '#JP'(오늘의 일본), '#2026-12-17'(그날 지도), '#2026-12-17/JP'(그날의 일본)
 // '#JP' → 'JP'. 소문자도 받는다('#jp' → 'JP'). 목록에 없거나 비면 null(선택 전 화면).
 export function parseHash(hash, codes) {
-  const code = String(hash ?? '').replace(/^#/, '').trim().toUpperCase();
+  const parts = String(hash ?? '').replace(/^#/, '').trim().split('/');
+  const code = (DATE_RE.test(parts[0]) ? parts[1] ?? '' : parts[0]).toUpperCase();
   return codes.includes(code) ? code : null;
+}
+
+// '#2026-12-17/JP' → '2026-12-17'. 날짜가 없으면 null(오늘).
+export function parseDay(hash) {
+  const first = String(hash ?? '').replace(/^#/, '').trim().split('/')[0];
+  return DATE_RE.test(first) && isRealDate(first) ? first : null;
+}
+
+// (day, code) → 주소의 # 부분. 둘 다 없으면 ''.
+export function hashFor(day, code) {
+  if (day) return `#${day}${code ? `/${code}` : ''}`;
+  return code ? `#${code}` : '';
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isRealDate = (d) => new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+
+// ISO 시각 → 한국 날짜 'YYYY-MM-DD'. 날짜별 보관의 기준(파이프라인과 화면이 같이 쓴다).
+export function kstDate(iso) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  return new Date(t + 9 * HOUR_MS).toISOString().slice(0, 10);
+}
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+// '2026-12-17' → '12월 17일 (목)'
+export function formatDay(day) {
+  const d = new Date(`${day}T00:00:00Z`);
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${WEEKDAYS[d.getUTCDay()]})`;
 }
 
 // 나라 데이터가 '이전 수집분'인지: 나라 시각 < 전체 시각 (OV2: 이번에 성공한 나라는 둘이 같다)

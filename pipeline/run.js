@@ -9,8 +9,10 @@ import { buildUrl, pickArticles } from './news.js';
 import { requestDigest, validateDigest } from './digest.js';
 import { buildCountryEntry, buildHeadlinesOnlyEntry, fetchPrevious, mergeToday, parseCycleHours, readPrevious, writeToday } from './today.js';
 import { addFirstParagraphs, createPageFetcher } from './paragraph.js';
+import { fetchArchive, readArchive, updateArchive, writeArchive } from './archive.js';
 
 export const OUTPUT_FILE = fileURLToPath(new URL('../public/data/today.json', import.meta.url));
+export const DAYS_DIR = fileURLToPath(new URL('../public/data/days/', import.meta.url));
 
 // 나라 하나: GDELT → 기사 고르기 → AI 요약 → 검증 → today.json 항목.
 // 결과: { ok: true, entry } 또는 { ok: false, step, reason }
@@ -135,6 +137,18 @@ async function main() {
   });
 
   writeToday(OUTPUT_FILE, today);
+
+  // 날짜별 보관(7일 슬라이더용). Actions는 배포된 보관분을, 로컬은 지난 파일을 이어받는다
+  try {
+    const pastDays = previousUrl
+      ? await fetchArchive(new URL('days/', previousUrl), { log: console.log })
+      : readArchive(DAYS_DIR);
+    const archive = updateArchive(pastDays, today);
+    writeArchive(DAYS_DIR, archive);
+    console.log(`보관: ${archive.index.days.length}일치 (${archive.index.days.join(', ')})`);
+  } catch (err) {
+    console.log(`보관 실패(사이트는 오늘 데이터로 계속 배포해요): ${err.message}`);
+  }
   const shown = Object.keys(today.countries).length;
   console.log(`\n저장: ${OUTPUT_FILE}`);
   console.log(`성공 ${succeeded.length} · 실패 ${failures.length} · 지도에 보일 나라 ${shown} · AI 호출 ${aiCalls}번`);

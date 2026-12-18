@@ -22,7 +22,7 @@ export function createPanel({ container, countries, onSelect, onRetry }) {
   const disclaimer = () => el('p', { className: 'disclaimer', textContent: 'AI 요약이에요. 사실 확인은 원문으로 해 주세요.' });
 
   // 선택 전(D3): 안내 한 줄 + "나라 · 키워드" 목록
-  function renderIntro(today, now) {
+  function renderIntro(today, now, dayText) {
     const items = listOrder.map((code) => {
       const c = byCode[code];
       const state = today ? countryState(code, today, now) : 'pending';
@@ -32,7 +32,7 @@ export function createPanel({ container, countries, onSelect, onRetry }) {
       btn.addEventListener('click', () => onSelect(code));
       return el('li', {}, btn);
     });
-    return [el('p', { className: 'intro', textContent: '나라를 눌러 오늘의 요약을 보세요' }), el('ul', { className: 'country-items' }, ...items)];
+    return [el('p', { className: 'intro', textContent: `나라를 눌러 ${dayText ?? '오늘'}의 요약을 보세요` }), el('ul', { className: 'country-items' }, ...items)];
   }
 
   function renderError() {
@@ -69,7 +69,7 @@ export function createPanel({ container, countries, onSelect, onRetry }) {
     return li;
   }
 
-  function renderCountry(code, today, now) {
+  function renderCountry(code, today, now, clock = now) {
     const c = byCode[code];
     const close = attr(el('button', { type: 'button', className: 'close', textContent: '✕' }), 'aria-label', '닫기');
     close.addEventListener('click', () => onSelect(null));
@@ -81,7 +81,7 @@ export function createPanel({ container, countries, onSelect, onRetry }) {
       return [head, el('p', { className: 'intro', textContent: '이 나라는 아직 준비 중이에요' }), disclaimer()];
     }
     const entry = today.countries[code];
-    const when = el('p', { className: 'p-time', textContent: `${formatTime(entry.updated_at, now)} 기준` });
+    const when = el('p', { className: 'p-time', textContent: `${formatTime(entry.updated_at, clock)} 기준` });
     if (state === 'stale') when.append(' ', el('span', { className: 'badge', textContent: '이전 수집분' }));
 
     // 무료 시험 모드로 만든 나라: 요약 없이 기사 목록을 바로 보여 준다
@@ -111,14 +111,17 @@ export function createPanel({ container, countries, onSelect, onRetry }) {
     return [head, when, el('p', { className: 'p-keyword', textContent: entry.keyword }), summary, articles, disclaimer()];
   }
 
-  function render({ status, today, selected, now }) {
+  // now: 신선도(최신·이전·준비 중)를 따지는 기준 시각. clock: '3시간 전'을 셀 때 쓰는 실제 시각.
+  // 지난날을 볼 때는 now = 그날 기록 시각, clock = 페이지를 연 시각.
+  // dayText: 지난날을 볼 때 '12월 16일 (수)'. 없으면 '오늘'.
+  function render({ status, today, selected, now, clock = now, dayText = null }) {
     container.classList.toggle('open', Boolean(selected));
     title = null;
     let body;
     if (status === 'loading') body = [el('p', { className: 'intro', textContent: '오늘의 세계를 불러오는 중…' })];
-    else if (selected) body = renderCountry(selected, today, now);
+    else if (selected) body = renderCountry(selected, today, now, clock);
     else if (status === 'error') body = renderError();
-    else body = renderIntro(today, now);
+    else body = renderIntro(today, now, dayText);
     container.replaceChildren(...body);
     container.scrollTop = 0;
   }

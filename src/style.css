@@ -137,3 +137,16 @@ summary { min-height: 44px; display: flex; align-items: center; font-size: 13px;
   .panel.open, .article.flash { animation: none; }
   .article.flash { background: #fff1c2; }
 }
+
+/* 7일 슬라이더 (Next Step 11) */
+.days { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; }
+.days[hidden] { display: none; }
+.days input[type="range"] { width: 160px; accent-color: var(--selected); min-height: 44px; }
+.day-output { min-width: 7.5em; font-variant-numeric: tabular-nums; }
+.banner.past { background: var(--sea); }
+@media (max-width: 767px) {
+  .header { flex-wrap: wrap; row-gap: 0; }
+  .header h1 { white-space: nowrap; }
+  .days { margin-left: 0; width: 100%; }
+  .days input[type="range"] { flex: 1; width: auto; }
+}
