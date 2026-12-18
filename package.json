@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "pipeline": "node --env-file-if-exists=.env pipeline/run.js",
     "test": "node --test",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "pipeline:free": "NO_AI=1 node --env-file-if-exists=.env pipeline/run.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

@@ -84,6 +84,14 @@ export function createPanel({ container, countries, onSelect, onRetry }) {
     const when = el('p', { className: 'p-time', textContent: `${formatTime(entry.updated_at, now)} 기준` });
     if (state === 'stale') when.append(' ', el('span', { className: 'badge', textContent: '이전 수집분' }));
 
+    // 무료 시험 모드로 만든 나라: 요약 없이 기사 목록을 바로 보여 준다
+    if (entry.ai === false || entry.summary.length === 0) {
+      return [head, when,
+        el('p', { className: 'notice', textContent: '무료 시험 모드라 AI 요약이 없어요. 기사 제목은 원래 언어 그대로예요.' }),
+        el('div', { className: 'articles' }, el('h3', { textContent: `기사 ${entry.headlines.length}건` }),
+          el('ol', {}, ...entry.headlines.map((h) => headline(h, now))))];
+    }
+
     // D18: 요약에 인용된 기사 먼저, 나머지는 접어 둔다
     const cited = new Set(entry.summary.flatMap((line) => line.refs));
     const first = entry.headlines.filter((h) => cited.has(h.n));

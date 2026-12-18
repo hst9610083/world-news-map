@@ -3,6 +3,7 @@
 // today.json 모양:
 //   { updated_at, cycle_hours, countries: { JP: { updated_at, keyword, summary, headlines }, ... } }
 //   headlines: [{ n, title, url, source, time }]  ← 번역된 기사만(최대 10), n은 AI가 본 원래 번호
+//   ai: false  ← 무료 시험 모드로 만든 나라(요약 없음, 제목은 원래 언어). 보통은 이 필드가 없다
 //
 // 규칙(설계 데이터 규칙, R3, OV2):
 //  - 링크·출처·시각은 AI가 아니라 코드가 GDELT 원본 기록에서 붙인다 (http(s) 링크만)
@@ -58,6 +59,15 @@ export function buildCountryEntry(digest, articles, runAt) {
   const linked = new Set(headlines.map((h) => h.n));
   if (!digest.summary.every((line) => line.refs.every((n) => linked.has(n)))) return null;
   return { updated_at: runAt, keyword: digest.keyword, summary: digest.summary, headlines };
+}
+
+// 무료 시험 모드(NO_AI=1): AI 없이 고른 기사를 원래 제목 그대로 싣는다.
+// 요약은 비우고 ai: false를 붙여 화면이 "요약 없음"으로 보여 주게 한다.
+export function buildHeadlinesOnlyEntry(articles, runAt) {
+  const titles = articles.map((a, i) => ({ n: i + 1, title: a.title }));
+  const headlines = toHeadlines(titles, articles);
+  if (headlines.length === 0) return null;
+  return { updated_at: runAt, keyword: `기사 ${headlines.length}건`, summary: [], headlines, ai: false };
 }
 
 // 나라 데이터가 만료됐는지: 나이 > cycleHours × 3. 시각을 못 읽으면 만료로 본다.

@@ -105,3 +105,15 @@ test('runPipeline: 첫 문단 가져오기가 터져도 헤드라인만으로 �
   await runPipeline({ countries: COUNTRIES.slice(0, 1), gdelt: fakeGdelt(), digest: async (c, a) => { got = a; return { ok: true, raw: goodRaw('뉴스') }; }, previous: null, cycleHours: 12, now: NOW, log: quiet });
   assert.ok(got.every((a) => !a.firstParagraph));
 });
+
+test('runPipeline: 무료 시험 모드(digest 없음)는 AI 없이 기사 목록만 싣는다', async () => {
+  const r = await runPipeline({ countries: COUNTRIES, gdelt: fakeGdelt(['US']), digest: null, previous: null, cycleHours: 12, now: NOW, log: quiet });
+  assert.deepEqual(r.succeeded, ['JP']);
+  assert.equal(r.aiCalls, 0);
+  const jp = r.today.countries.JP;
+  assert.equal(jp.ai, false);
+  assert.deepEqual(jp.summary, []);
+  assert.equal(jp.keyword, '기사 5건');
+  assert.equal(jp.headlines[0].title, 'JA 기사 1'); // 원래 제목 그대로
+  assert.equal(jp.headlines[0].url, 'https://site0.ja/0');
+});

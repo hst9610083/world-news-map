@@ -7,7 +7,7 @@ import { loadCountries, checkCountries } from './countries.js';
 import { createGdeltClient } from './gdelt.js';
 import { buildUrl, pickArticles } from './news.js';
 import { requestDigest, validateDigest } from './digest.js';
-import { buildCountryEntry, fetchPrevious, mergeToday, parseCycleHours, readPrevious, writeToday } from './today.js';
+import { buildCountryEntry, buildHeadlinesOnlyEntry, fetchPrevious, mergeToday, parseCycleHours, readPrevious, writeToday } from './today.js';
 import { addFirstParagraphs, createPageFetcher } from './paragraph.js';
 
 export const OUTPUT_FILE = fileURLToPath(new URL('../public/data/today.json', import.meta.url));
@@ -24,6 +24,12 @@ export async function processCountry(country, { gdelt, digest, runAt, paragraphs
   // 첫 문단은 메모리로만 digest에 넘기고, today.json에는 들어가지 않는다(buildCountryEntry가 쓰지 않음).
   const articles = paragraphs ? await paragraphs(picked.articles) : picked.articles;
 
+  // 무료 시험 모드: AI를 부르지 않고 기사 목록만
+  if (!digest) {
+    const entry = buildHeadlinesOnlyEntry(articles, runAt);
+    return entry ? { ok: true, entry } : { ok: false, step: 'today', reason: 'no-linked-article' };
+  }
+
   const ai = await digest(country, articles);
   if (!ai.ok) return { ok: false, step: 'digest', reason: ai.reason };
 
@@ -37,6 +43,7 @@ export async function processCountry(country, { gdelt, digest, runAt, paragraphs
 
 // 전체 실행. 바깥 세계(GDELT, AI, 파일, 시계)를 모두 바꿔 끼울 수 있어서 테스트가 실제로 나가지 않는다.
 // maxAiCalls: AI 호출 수 상한. R8(지출 상한) 결정 전까지는 나라 수와 같다.
+// digest가 null이면 무료 시험 모드(AI 없이 기사 목록만).
 export async function runPipeline({
   countries,
   gdelt,
@@ -54,11 +61,11 @@ export async function runPipeline({
   let aiCalls = 0;
   const usedDomains = new Set(); // 같은 언론사에는 실행 전체에서 1건만 요청
 
-  const limitedDigest = async (country, articles) => {
+  const limitedDigest = digest && (async (country, articles) => {
     if (aiCalls >= maxAiCalls) return { ok: false, reason: 'ai-call-limit' };
     aiCalls++;
     return digest(country, articles);
-  };
+  });
 
   for (const country of countries) {
     let r;
@@ -92,16 +99,21 @@ async function main() {
     process.exit(1);
   }
 
-  // 20개국 GDELT를 다 기다린 뒤에 키 문제를 알면 늦다. 시작할 때 무료 API(모델 목록)로 인증을 확인한다.
-  const client = new Anthropic();
-  try {
-    await client.models.list({ limit: 1 });
-  } catch (err) {
-    const hint = err instanceof Anthropic.AuthenticationError
-      ? 'API 키가 맞지 않아요.'
-      : 'Claude API 인증 정보를 찾지 못했거나 연결하지 못했어요.';
-    console.error(`${hint} .env.example을 .env로 복사하고 ANTHROPIC_API_KEY를 넣어 주세요.\n(${err.message})`);
-    process.exit(1);
+  // NO_AI=1: 무료 시험 모드. Claude API를 부르지 않고 고른 기사 목록만 싣는다(요약·번역 없음).
+  const noAi = process.env.NO_AI === '1';
+  let client = null;
+  if (!noAi) {
+    // 20개국 GDELT를 다 기다린 뒤에 키 문제를 알면 늦다. 시작할 때 무료 API(모델 목록)로 인증을 확인한다.
+    client = new Anthropic();
+    try {
+      await client.models.list({ limit: 1 });
+    } catch (err) {
+      const hint = err instanceof Anthropic.AuthenticationError
+        ? 'API 키가 맞지 않아요.'
+        : 'Claude API 인증 정보를 찾지 못했거나 연결하지 못했어요.';
+      console.error(`${hint} .env에 ANTHROPIC_API_KEY를 넣거나, 돈 없이 시험하려면 NO_AI=1로 돌려 주세요.\n(${err.message})`);
+      process.exit(1);
+    }
   }
 
   const cycleHours = parseCycleHours(process.env.CYCLE_HOURS);
@@ -111,12 +123,12 @@ async function main() {
   if (previousUrl) console.log(`직전 데이터 내려받기: ${previous ? '성공' : '없음(첫 배포이거나 실패) → 새로 시작'}`);
   // NO_FIRST_PARAGRAPH=1이면 헤드라인만으로(Next Step 9 전 상태로) 돌린다
   const withParagraphs = process.env.NO_FIRST_PARAGRAPH !== '1';
-  console.log(`나라 ${countries.length}개, 주기 ${cycleHours}시간, 직전 데이터 ${previous ? '있음' : '없음'}, 첫 문단 ${withParagraphs ? '가져옴' : '안 가져옴'}`);
+  console.log(`나라 ${countries.length}개, 주기 ${cycleHours}시간, 직전 데이터 ${previous ? '있음' : '없음'}, 첫 문단 ${withParagraphs ? '가져옴' : '안 가져옴'}${noAi ? ', 무료 시험 모드(AI 없음)' : ''}`);
 
   const { today, succeeded, failures, aiCalls } = await runPipeline({
     countries,
     gdelt: createGdeltClient(),
-    digest: (country, articles) => requestDigest(country, articles, { client }),
+    digest: noAi ? null : (country, articles) => requestDigest(country, articles, { client }),
     previous,
     cycleHours,
     pages: withParagraphs ? createPageFetcher() : null,

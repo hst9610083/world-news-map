@@ -76,3 +76,20 @@ test('핸드폰 폭에서는 패널이 아래 시트로 열린다', async ({ pag
   await expect(page.locator('.panel')).toHaveCSS('position', 'fixed');
   await expect(panelTitle(page)).toBeFocused();
 });
+
+test('무료 시험 모드로 만든 나라는 요약 없이 기사 목록을 바로 보여 준다', async ({ page }) => {
+  const today = structuredClone(FIXTURE);
+  today.countries.BR = {
+    updated_at: today.updated_at, keyword: '기사 2건', summary: [], ai: false,
+    headlines: [
+      { n: 1, title: 'Governo anuncia pacote', url: 'https://example.com/br1', source: 'example.com', time: '2026-12-17T01:00:00Z' },
+      { n: 2, title: 'Chuvas no Sul', url: 'https://example.com/br2', source: 'example.org', time: '2026-12-17T02:00:00Z' },
+    ],
+  };
+  await openSite(page, { hash: '#BR', today });
+  await expect(page.locator('.notice')).toContainText('무료 시험 모드');
+  await expect(page.locator('.article')).toHaveCount(2);
+  await expect(page.locator('.article').first()).toContainText('Governo anuncia pacote');
+  await expect(page.locator('.summary, details')).toHaveCount(0);
+  await expect(label(page, 'BR')).toContainText('기사 2건');
+});

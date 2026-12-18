@@ -111,6 +111,7 @@ button { font: inherit; color: inherit; }
 @keyframes flash { from { background: #fff1c2; } to { background: transparent; } }
 details { margin-top: 8px; }
 summary { min-height: 44px; display: flex; align-items: center; font-size: 13px; color: var(--selected); cursor: pointer; }
+.notice { margin: 0 0 16px; padding: 8px 12px; border-radius: 8px; background: var(--sea); font-size: 13px; line-height: 1.5; }
 .disclaimer { margin: 24px 0 0; font-size: 13px; color: var(--muted); }
 
 /* D14: 768px 미만은 지도 위 50vh, 라벨은 키워드만, 패널은 아래에서 올라오는 시트 */
