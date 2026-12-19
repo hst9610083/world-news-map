@@ -94,7 +94,10 @@ test('응답이 없으면 시간 제한으로 끊고 재시도한다', async () 
   };
   const logs = [];
   const client = createGdeltClient({ fetch, ...clock, log: (m) => logs.push(m), timeoutMs: 20 });
-  const r = await client.getJson('u1', 'JP');
+  // AbortSignal.timeout의 타이머는 Node를 깨워 두지 않는다(실제 요청은 소켓이 깨워 둔다).
+  // 가짜 fetch에는 소켓이 없어서, Node 22가 기다리는 도중에 끝나지 않게 타이머를 하나 켜 둔다
+  const keepAlive = setInterval(() => {}, 1000);
+  const r = await client.getJson('u1', 'JP').finally(() => clearInterval(keepAlive));
   assert.equal(r.ok, true);
   assert.equal(r.attempts, 2);
   assert.ok(logs.some((m) => m.includes('안에 응답 없음')));
