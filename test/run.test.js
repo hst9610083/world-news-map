@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runPipeline } from '../pipeline/run.js';
+import { requestOrder, runPipeline } from '../pipeline/run.js';
 
 const COUNTRIES = [
   { code: 'JP', fips: 'JA', name: '일본' },
@@ -74,7 +74,8 @@ test('runPipeline: AI 호출 수 상한을 넘으면 나머지 나라는 AI를 �
   const digest = async (c) => { calls++; return { ok: true, raw: goodRaw(`${c.name}뉴스`) }; };
   const r = await runPipeline({ countries: COUNTRIES, gdelt: fakeGdelt(), digest, previous: null, cycleHours: 12, now: NOW, maxAiCalls: 1, log: quiet });
   assert.equal(calls, 1);
-  assert.deepEqual(r.succeeded, ['JP']);
+  assert.equal(r.succeeded.length, 1); // 어느 나라가 먼저인지는 requestOrder가 정한다
+  assert.equal(r.failures.length, 1);
   assert.equal(r.failures[0].reason, 'ai-call-limit');
 });
 
@@ -91,8 +92,11 @@ test('runPipeline: 첫 문단은 상위 기사에 붙어 AI로 가지만 today.j
   const asked = [];
   const pages = { firstParagraph: async (url) => { asked.push(url); return { ok: true, text: `첫 문단 ${url}` }; } };
   const r = await runPipeline({ countries: COUNTRIES, gdelt: fakeGdelt(), digest, pages, previous: null, cycleHours: 12, now: NOW, log: quiet });
-  assert.equal(seen[0][0].firstParagraph, '첫 문단 https://site0.ja/0');
-  assert.equal(seen[0].filter((a) => a.firstParagraph).length, 3); // 상위 3건만
+  assert.equal(seen.length, 2);
+  for (const articles of seen) {
+    assert.equal(articles[0].firstParagraph, `첫 문단 ${articles[0].url}`);
+    assert.equal(articles.filter((a) => a.firstParagraph).length, 3); // 상위 3건만
+  }
   assert.equal(asked.length, 6); // 두 나라 × 3건(도메인이 모두 다름)
   assert.ok(!JSON.stringify(r.today).includes('첫 문단'));
 });
@@ -116,4 +120,44 @@ test('runPipeline: 무료 시험 모드(digest 없음)는 AI 없이 기사 목�
   assert.equal(jp.keyword, '기사 5건');
   assert.equal(jp.headlines[0].title, 'JA 기사 1'); // 원래 제목 그대로
   assert.equal(jp.headlines[0].url, 'https://site0.ja/0');
+});
+
+const at = (cycle) => new Date(cycle * 12 * 3600 * 1000).toISOString(); // 12시간 주기의 cycle번째 실행
+const list = (n) => Array.from({ length: n }, (_, i) => ({ code: `C${i}` }));
+const codes = (order) => order.map((c) => c.code);
+
+test('requestOrder: 없거나 만료된 나라 → 오래된 나라 → 최근 나라', () => {
+  const cs = ['NEW', 'OLD', 'GONE', 'NONE'].map((code) => ({ code }));
+  const previous = { countries: {
+    NEW: { updated_at: '2026-12-17T00:00:00Z' },
+    OLD: { updated_at: '2026-12-16T12:00:00Z' },
+    GONE: { updated_at: '2026-12-15T00:00:00Z' }, // 36시간 넘음 → 만료
+  } };
+  const got = codes(requestOrder(cs, { previous, runAt: RUN, cycleHours: 12 }));
+  assert.deepEqual(got.slice(0, 2).sort(), ['GONE', 'NONE']);
+  assert.deepEqual(got.slice(2), ['OLD', 'NEW']);
+});
+
+test('requestOrder: 나라 수가 몇이든 빠지거나 겹치지 않는다', () => {
+  for (let n = 1; n <= 20; n++) {
+    const got = codes(requestOrder(list(n), { previous: null, runAt: at(41000 + n), cycleHours: 12 }));
+    assert.deepEqual([...got].sort(), codes(list(n)).sort());
+  }
+});
+
+test('requestOrder: 매번 앞의 3개국에서 막혀도 7번 안에 20개국을 모두 한 번은 시도한다', () => {
+  const tried = new Set();
+  for (let run = 0; run < 7; run++) {
+    codes(requestOrder(list(20), { previous: null, runAt: at(41000 + run), cycleHours: 12 })).slice(0, 3).forEach((c) => tried.add(c));
+  }
+  assert.equal(tried.size, 20);
+});
+
+test('runPipeline: 직전 데이터가 있는 나라보다 빈 나라를 먼저 요청한다', async () => {
+  const asked = [];
+  const base = fakeGdelt();
+  const gdelt = { getJson: (url, label) => { asked.push(label); return base.getJson(url); } };
+  const previous = { countries: { JP: { updated_at: '2026-12-17T00:00:00Z' } } };
+  await runPipeline({ countries: COUNTRIES, gdelt, digest: null, previous, cycleHours: 12, now: NOW, log: quiet });
+  assert.deepEqual(asked, ['US', 'JP']);
 });

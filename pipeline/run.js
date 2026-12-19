@@ -4,10 +4,10 @@
 import { fileURLToPath } from 'node:url';
 import Anthropic from '@anthropic-ai/sdk';
 import { loadCountries, checkCountries } from './countries.js';
-import { createGdeltClient } from './gdelt.js';
+import { createGdeltClient, PAUSE_AFTER_FAILURES } from './gdelt.js';
 import { buildUrl, pickArticles } from './news.js';
 import { requestDigest, validateDigest } from './digest.js';
-import { buildCountryEntry, buildHeadlinesOnlyEntry, fetchPrevious, mergeToday, parseCycleHours, readPrevious, writeToday } from './today.js';
+import { buildCountryEntry, buildHeadlinesOnlyEntry, fetchPrevious, mergeToday, parseCycleHours, readPrevious, writeToday, isExpired } from './today.js';
 import { addFirstParagraphs, createPageFetcher } from './paragraph.js';
 import { fetchArchive, readArchive, updateArchive, writeArchive } from './archive.js';
 
@@ -43,6 +43,26 @@ export async function processCountry(country, { gdelt, digest, runAt, paragraphs
   return { ok: true, entry };
 }
 
+// 요청 순서: 데이터가 없는(또는 만료된) 나라 → 오래된 나라 → 최근 나라.
+// GDELT가 막히면 뒤쪽 나라는 건너뛰므로(gdelt-paused), 늘 같은 순서면 뒤쪽은 영영 못 받는다.
+// 조건이 같은 나라끼리는 실행 주기마다 시작점을 3칸씩 옮긴다. 안 그러면 계속 실패하는
+// 나라가 매번 맨 앞에 서서 같은 일이 되풀이된다. 3칸 = 한 번 막혔을 때 시도하는 나라 수.
+export function requestOrder(countries, { previous, runAt, cycleHours }) {
+  const groups = new Map(); // 직전 데이터 시각(없으면 0) → 나라들(목록 순서)
+  for (const c of countries) {
+    const at = previous?.countries?.[c.code]?.updated_at;
+    const key = !at || isExpired(at, runAt, cycleHours) ? 0 : Date.parse(at);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(c);
+  }
+  const cycle = Math.floor(Date.parse(runAt) / (cycleHours * 3600 * 1000));
+  return [...groups.keys()].sort((x, y) => x - y).flatMap((key) => {
+    const g = groups.get(key);
+    const start = (cycle * PAUSE_AFTER_FAILURES) % g.length;
+    return [...g.slice(start), ...g.slice(0, start)];
+  });
+}
+
 // 전체 실행. 바깥 세계(GDELT, AI, 파일, 시계)를 모두 바꿔 끼울 수 있어서 테스트가 실제로 나가지 않는다.
 // maxAiCalls: AI 호출 수 상한. R8(지출 상한) 결정 전까지는 나라 수와 같다.
 // digest가 null이면 무료 시험 모드(AI 없이 기사 목록만).
@@ -69,7 +89,9 @@ export async function runPipeline({
     return digest(country, articles);
   });
 
-  for (const country of countries) {
+  const order = requestOrder(countries, { previous, runAt, cycleHours });
+  log(`요청 순서: ${order.map((c) => c.code).join(' ')}`);
+  for (const country of order) {
     let r;
     try {
       const paragraphs = pages
@@ -90,7 +112,7 @@ export async function runPipeline({
   }
 
   const today = mergeToday({ previous, entries, countries, runAt, cycleHours });
-  return { today, succeeded: Object.keys(entries), failures, aiCalls };
+  return { today, succeeded: countries.map((c) => c.code).filter((code) => entries[code]), failures, aiCalls };
 }
 
 async function main() {
