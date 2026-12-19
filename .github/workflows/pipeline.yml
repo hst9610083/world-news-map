@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60 # 수집은 최대 40분쯤(gdelt.js의 MAX_RUN_MS) + 설치·빌드
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

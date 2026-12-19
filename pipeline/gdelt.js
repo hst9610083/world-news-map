@@ -8,8 +8,9 @@
 //      rate-limited : 429 또는 JSON이 아닌 안내문("천천히 요청하라") — 요청이 너무 잦음
 //      unreachable  : 시간 초과·연결 실패·5xx — GDELT가 응답하지 않음
 //      http-error   : 그 밖의 4xx — 주소나 요청 자체가 잘못됨(재시도해도 소용없어서 바로 멈춘다)
-//  - 나라 3개가 연달아 실패하면 이번 실행에서는 GDELT를 쉬게 한다(gdelt-paused).
-//    GDELT가 막혔을 때 나라마다 3분씩 기다려 실행이 1시간을 넘기는 것을 막는다.
+//  - 나라 3개가 연달아 실패하면 5분 쉬었다가 다음 나라부터 이어 간다(요청 제한이 풀리기를 기다림)
+//  - 수집은 시작한 지 40분까지만. 40분이 지났거나, 쉬고 나면 40분을 넘길 때는 남은 나라를
+//    요청하지 않는다(gdelt-paused). Actions 작업 제한(60분)에 걸리면 받은 것까지 날아가기 때문이다.
 //    호출한 쪽은 그 나라를 실패로 처리한다(직전 데이터 유지).
 // fetch·sleep·now·log를 바꿔 끼울 수 있어서 테스트가 실제로 기다리거나 인터넷에 나가지 않는다.
 
@@ -19,6 +20,8 @@ export const MAX_RETRIES = RETRY_WAITS_MS.length;
 export const MAX_RETRY_AFTER_MS = 90000;
 export const TIMEOUT_MS = 30000;
 export const PAUSE_AFTER_FAILURES = 3;
+export const REST_MS = 5 * 60 * 1000;
+export const MAX_RUN_MS = 40 * 60 * 1000; // pipeline.yml의 timeout-minutes보다 넉넉히 짧아야 한다
 
 const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -38,6 +41,7 @@ export function createGdeltClient({
 } = {}) {
   let lastRequestAt = -Infinity;
   let failuresInRow = 0;
+  const startedAt = now();
 
   // 마지막 요청에서 GAP_MS가 지나지 않았으면 남은 만큼 기다린다.
   async function waitForGap() {
@@ -72,9 +76,15 @@ export function createGdeltClient({
 
   // label은 로그용 이름(예: 'JP').
   async function getJson(url, label = url) {
-    if (failuresInRow >= PAUSE_AFTER_FAILURES) {
-      log(`[gdelt] ${label}: 건너뜀 (앞의 ${failuresInRow}개국이 연달아 실패해서 이번 실행은 GDELT를 쉬어요)`);
+    const needsRest = failuresInRow >= PAUSE_AFTER_FAILURES;
+    if (now() - startedAt + (needsRest ? REST_MS : 0) >= MAX_RUN_MS) {
+      log(`[gdelt] ${label}: 건너뜀 (수집 시간 ${MAX_RUN_MS / 60000}분을 다 써서 다음 실행에서 요청해요)`);
       return { ok: false, reason: 'gdelt-paused', attempts: 0 };
+    }
+    if (needsRest) {
+      log(`[gdelt] ${failuresInRow}개국이 연달아 실패해서 ${REST_MS / 60000}분 쉬고 ${label}부터 이어 가요`);
+      await sleep(REST_MS);
+      failuresInRow = 0;
     }
     let last;
     let attempt = 0;

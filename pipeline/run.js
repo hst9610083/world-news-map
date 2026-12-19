@@ -44,9 +44,9 @@ export async function processCountry(country, { gdelt, digest, runAt, paragraphs
 }
 
 // 요청 순서: 데이터가 없는(또는 만료된) 나라 → 오래된 나라 → 최근 나라.
-// GDELT가 막히면 뒤쪽 나라는 건너뛰므로(gdelt-paused), 늘 같은 순서면 뒤쪽은 영영 못 받는다.
+// GDELT가 막히면 시간이 모자라 뒤쪽 나라는 건너뛰므로(gdelt-paused), 늘 같은 순서면 뒤쪽은 영영 못 받는다.
 // 조건이 같은 나라끼리는 실행 주기마다 시작점을 3칸씩 옮긴다. 안 그러면 계속 실패하는
-// 나라가 매번 맨 앞에 서서 같은 일이 되풀이된다. 3칸 = 한 번 막혔을 때 시도하는 나라 수.
+// 나라가 매번 맨 앞에 서서 같은 일이 되풀이된다. 3칸 = 쉬기 전에 시도하는 나라 수.
 export function requestOrder(countries, { previous, runAt, cycleHours }) {
   const groups = new Map(); // 직전 데이터 시각(없으면 0) → 나라들(목록 순서)
   for (const c of countries) {

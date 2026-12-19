@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGdeltClient, parseRetryAfter, GAP_MS, RETRY_WAITS_MS, PAUSE_AFTER_FAILURES } from '../pipeline/gdelt.js';
+import { createGdeltClient, parseRetryAfter, GAP_MS, RETRY_WAITS_MS, PAUSE_AFTER_FAILURES, REST_MS, MAX_RUN_MS } from '../pipeline/gdelt.js';
 
 // 가짜 시계: sleep하면 시간이 그만큼 흐른 것으로 친다. 실제로 기다리지 않는다.
 function fakeClock() {
@@ -143,16 +143,40 @@ test('Retry-After가 오면 그만큼 기다리고, 90초를 넘으면 90초로 
   assert.equal(parseRetryAfter(null), null);
 });
 
-test('3개국이 연달아 실패하면 나머지 나라는 요청하지 않고 gdelt-paused로 건너뛴다', async () => {
+test('3개국이 연달아 실패하면 5분 쉬었다가 다음 나라를 이어서 요청한다', async () => {
   const clock = fakeClock();
   const fails = Array.from({ length: PAUSE_AFTER_FAILURES * 3 }, () => new Error('fetch failed'));
-  const fetch = fakeFetch(fails);
+  const fetch = fakeFetch([...fails, '{"ok":1}', '{"ok":2}']);
   const client = createGdeltClient({ fetch, ...clock, log: quiet });
   for (let i = 0; i < PAUSE_AFTER_FAILURES; i++) assert.equal((await client.getJson(`u${i}`)).reason, 'unreachable');
-  const calls = fetch.calls.length;
-  const r = await client.getJson('next', 'NG');
-  assert.deepEqual(r, { ok: false, reason: 'gdelt-paused', attempts: 0 });
-  assert.equal(fetch.calls.length, calls); // 요청이 더 나가지 않았다
+  assert.ok(!clock.sleeps.includes(REST_MS)); // 다음 나라가 있을 때만 쉰다
+  assert.equal((await client.getJson('next', 'NG')).ok, true);
+  assert.equal((await client.getJson('next2', 'ZA')).ok, true);
+  assert.equal(clock.sleeps.filter((ms) => ms === REST_MS).length, 1);
+});
+
+test('GDELT가 끝까지 막혀도 수집은 40분 안에 멈추고, 남은 나라는 요청하지 않는다', async () => {
+  const clock = fakeClock();
+  let calls = 0;
+  const fetch = async () => { calls++; clock.advance(30000); throw new Error('fetch failed'); }; // 매번 30초를 다 쓴다
+  const client = createGdeltClient({ fetch, ...clock, log: quiet });
+  const reasons = [];
+  for (let i = 0; i < 20; i++) reasons.push((await client.getJson(`u${i}`)).reason);
+  assert.ok(clock.now() <= MAX_RUN_MS + 3 * 60000); // 마감 직전에 시작한 나라 하나만큼만 넘을 수 있다
+  const tried = reasons.filter((r) => r === 'unreachable').length;
+  assert.ok(tried > PAUSE_AFTER_FAILURES && tried < 20);
+  assert.equal(calls, tried * 3);
+  assert.ok(reasons.slice(tried).every((r) => r === 'gdelt-paused')); // 멈춘 뒤에는 다시 시작하지 않는다
+});
+
+test('마감이 지나면 앞 나라가 성공했어도 더 요청하지 않는다', async () => {
+  const clock = fakeClock();
+  const fetch = fakeFetch(['{"ok":1}']);
+  const client = createGdeltClient({ fetch, ...clock, log: quiet });
+  assert.equal((await client.getJson('u1')).ok, true);
+  clock.advance(MAX_RUN_MS);
+  assert.equal((await client.getJson('u2')).reason, 'gdelt-paused');
+  assert.equal(fetch.calls.length, 1);
 });
 
 test('중간에 한 나라라도 성공하면 연속 실패 수는 0으로 돌아간다', async () => {
