@@ -32,7 +32,9 @@ export function createPanel({ container, countries, onSelect, onRetry }) {
       btn.addEventListener('click', () => onSelect(code));
       return el('li', {}, btn);
     });
-    return [el('p', { className: 'intro', textContent: `나라를 눌러 ${dayText ?? '오늘'}의 요약을 보세요` }), el('ul', { className: 'country-items' }, ...items)];
+    // 무료 모드처럼 요약이 하나도 없으면 '요약' 대신 '기사'라고 쓴다
+    const hasSummary = !today || Object.values(today.countries ?? {}).some((e) => e.ai !== false);
+    return [el('p', { className: 'intro', textContent: `나라를 눌러 ${dayText ?? '오늘'}의 ${hasSummary ? '요약을' : '기사를'} 보세요` }), el('ul', { className: 'country-items' }, ...items)];
   }
 
   function renderError() {

@@ -162,7 +162,8 @@ export function createMap({ container, countries, onSelect }) {
     for (const c of countries) {
       const btn = buttons[c.code];
       const st = today ? countryState(c.code, today, now) : 'pending';
-      btn.className = `label ${st}${btn.classList.contains('overlap') ? ' overlap' : ''}`;
+      const nameOnly = st === 'pending' || today.countries[c.code].ai === false; // 핸드폰에서 키워드 대신 이름
+      btn.className = `label ${st}${nameOnly ? ' name-only' : ''}${btn.classList.contains('overlap') ? ' overlap' : ''}`;
       btn.querySelector('.kw').textContent = st === 'pending' ? '준비 중' : today.countries[c.code].keyword;
       btn.setAttribute('aria-pressed', String(c.code === selected));
       btn.setAttribute('aria-label', `${c.name} · ${btn.querySelector('.kw').textContent}`);

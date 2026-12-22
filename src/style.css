@@ -50,10 +50,12 @@ button { font: inherit; color: inherit; }
 }
 .label .kw { font-size: 14px; font-weight: 600; line-height: 1.3; }
 .label .nm { font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.2; }
-.label.stale { opacity: 0.6; }                 /* D9 이전 수집분 */
+/* D9 이전 수집분: 라벨 전체를 흐리게(opacity) 하면 글자 대비가 2.7:1로 떨어져서, 글자만 회색·보통 굵기로 */
+.label.stale .kw { color: var(--muted); font-weight: 500; }
 .label.pending { border-style: dashed; color: var(--muted); }
 .label[aria-pressed="true"] { background: var(--selected); border-color: var(--selected); color: #fff; opacity: 1; }
 .label[aria-pressed="true"] .nm { color: #dfe6ee; }
+.label[aria-pressed="true"] .kw { color: #fff; }
 .label.overlap { opacity: 0; pointer-events: none; } /* R17: 숨어도 Tab으로 갈 수 있고 */
 .label.overlap:focus-visible { opacity: 1; z-index: 2; } /* 포커스를 받으면 나타난다 */
 
@@ -119,8 +121,15 @@ summary { min-height: 44px; display: flex; align-items: center; font-size: 13px;
   .header { padding: 12px 16px 8px; }
   .banner { margin: 0 16px 8px; }
   .layout { grid-template-columns: 1fr; gap: 16px; padding: 8px 16px 24px; }
-  .map { height: 50vh; min-height: 0; touch-action: pan-y; }
+  /* 세계지도는 가로가 세로의 약 2배라, 50vh면 위아래가 빈 바다가 된다 */
+  .map { height: min(50vh, 75vw); min-height: 0; touch-action: pan-y; }
+  .map-controls { flex-direction: row; right: 8px; bottom: 8px; }
   .label .nm { display: none; }
+  /* AI 키워드가 없으면(무료 모드·준비 중) 키워드 대신 나라 이름을 보여 준다 */
+  .label.name-only .kw { display: none; }
+  .label.name-only .nm { display: block; font-size: 14px; font-weight: 600; color: inherit; }
+  .label.stale.name-only .nm { color: var(--muted); font-weight: 500; }
+  .label[aria-pressed="true"].name-only .nm { color: #fff; }
   .panel { max-height: none; overflow: visible; padding: 0; }
   .panel.open {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;

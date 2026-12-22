@@ -23,11 +23,12 @@ test('근거 번호를 누르면 그 기사가 강조된다', async ({ page }) =
   await expect(page.locator('.article[data-n="3"]')).not.toHaveClass(/flash/, { timeout: 3000 });
 });
 
-test('이전 수집분: 라벨 60%, 패널 배지, 헤더 N개 최신, 데이터 없는 나라는 준비 중', async ({ page }) => {
+test('이전 수집분: 라벨 글자 회색(불투명), 패널 배지, 헤더 N개 최신, 데이터 없는 나라는 준비 중', async ({ page }) => {
   await openSite(page);
   await expect(page.locator('.fresh-count')).toHaveText('20개국 중 1개 최신');
   await expect(label(page, 'US')).toHaveClass(/stale/);
-  await expect(label(page, 'US')).toHaveCSS('opacity', '0.6');
+  await expect(label(page, 'US')).toHaveCSS('opacity', '1'); // 흐리게 하면 글자 대비가 기준 미달
+  await expect(label(page, 'US').locator('.kw')).toHaveCSS('color', 'rgb(90, 100, 112)');
   await expect(label(page, 'BR')).toContainText('준비 중');
   await label(page, 'US').click();
   await expect(page.locator('.badge')).toHaveText('이전 수집분');
